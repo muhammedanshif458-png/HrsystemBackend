@@ -966,6 +966,178 @@ async function runTests() {
   assert(dF.presentDays === 0, 'Scenario F: Neither attendance nor leave counted while unresolved (no double counting)');
   assert(dF.approvedPaidLeaveDays === 0, 'Scenario F: Conflicted leave does not consume paid allowance');
 
+  console.log('\n--- TEST 22: Mid-Month Joining & Employment Date Scenarios ---');
+
+  // Case 1: Employee joined before payroll month (2026-01-01)
+  const userCase1 = await User.create({ firstName: 'Case', lastName: 'One', email: 'case1@example.com', password: 'password123', role: 'STAFF', isActive: true });
+  const empCase1 = await Employee.create({
+    employeeId: 'EMP_CASE1',
+    user: userCase1._id,
+    firstName: 'Joined',
+    lastName: 'Prior',
+    email: 'case1@example.com',
+    department: 'Tech',
+    designation: 'Developer',
+    salary: 60000,
+    paidLeaveAllowance: 1,
+    status: 'ACTIVE',
+    joiningDate: new Date('2026-01-01T00:00:00.000Z')
+  });
+  // 20 present days in Nov
+  for (let d = 1; d <= 30; d++) {
+    const dt = new Date(Date.UTC(2026, 10, d));
+    if (dt.getUTCDay() >= 1 && dt.getUTCDay() <= 5 && d !== 12) {
+      await Attendance.create({ employee: empCase1._id, date: dt, checkIn: dt, status: 'PRESENT', workMode: 'Office' });
+    }
+  }
+  const resCase1 = await request(`/api/hr/payroll/employees/${empCase1._id}?month=11&year=2026`, { headers: { Authorization: `Bearer ${hrToken}` } });
+  const dCase1 = resCase1.body.data;
+  assert(dCase1.scheduledWorkingDays === 20, 'Case 1: Full-month employee has 20 scheduled working days');
+  assert(dCase1.payableDays === 21, 'Case 1: 20 present + 1 holiday = 21 payable days');
+  assert(dCase1.netSalary === 60000, 'Case 1: Full month yields full salary ₹60,000');
+  assert(dCase1.lopDays === 0, 'Case 1: 0 LOP days');
+
+  // Case 2: Employee joined on the first day (2026-11-01)
+  const userCase2 = await User.create({ firstName: 'Case', lastName: 'Two', email: 'case2@example.com', password: 'password123', role: 'STAFF', isActive: true });
+  const empCase2 = await Employee.create({
+    employeeId: 'EMP_CASE2',
+    user: userCase2._id,
+    firstName: 'Joined',
+    lastName: 'FirstDay',
+    email: 'case2@example.com',
+    department: 'Tech',
+    designation: 'Developer',
+    salary: 60000,
+    paidLeaveAllowance: 1,
+    status: 'ACTIVE',
+    joiningDate: new Date('2026-11-01T00:00:00.000Z')
+  });
+  for (let d = 1; d <= 30; d++) {
+    const dt = new Date(Date.UTC(2026, 10, d));
+    if (dt.getUTCDay() >= 1 && dt.getUTCDay() <= 5 && d !== 12) {
+      await Attendance.create({ employee: empCase2._id, date: dt, checkIn: dt, status: 'PRESENT', workMode: 'Office' });
+    }
+  }
+  const resCase2 = await request(`/api/hr/payroll/employees/${empCase2._id}?month=11&year=2026`, { headers: { Authorization: `Bearer ${hrToken}` } });
+  const dCase2 = resCase2.body.data;
+  assert(dCase2.scheduledWorkingDays === 20, 'Case 2: Joining on 1st day yields 20 scheduled working days');
+  assert(dCase2.netSalary === 60000, 'Case 2: Full month yields full salary ₹60,000');
+  assert(dCase2.lopDays === 0, 'Case 2: 0 LOP days');
+
+  // Case 3: Employee joined mid-month (2026-11-16)
+  const userCase3 = await User.create({ firstName: 'Case', lastName: 'Three', email: 'case3@example.com', password: 'password123', role: 'STAFF', isActive: true });
+  const empCase3 = await Employee.create({
+    employeeId: 'EMP_CASE3',
+    user: userCase3._id,
+    firstName: 'Joined',
+    lastName: 'MidMonth',
+    email: 'case3@example.com',
+    department: 'Tech',
+    designation: 'Developer',
+    salary: 60000,
+    paidLeaveAllowance: 1,
+    status: 'ACTIVE',
+    joiningDate: new Date('2026-11-16T00:00:00.000Z')
+  });
+  // 11 working days from Nov 16 to Nov 30 (Nov 16-20, 23-27, 30)
+  for (let d = 16; d <= 30; d++) {
+    const dt = new Date(Date.UTC(2026, 10, d));
+    if (dt.getUTCDay() >= 1 && dt.getUTCDay() <= 5) {
+      await Attendance.create({ employee: empCase3._id, date: dt, checkIn: dt, status: 'PRESENT', workMode: 'Office' });
+    }
+  }
+  const resCase3 = await request(`/api/hr/payroll/employees/${empCase3._id}?month=11&year=2026`, { headers: { Authorization: `Bearer ${hrToken}` } });
+  const dCase3 = resCase3.body.data;
+  assert(dCase3.scheduledWorkingDays === 11, 'Case 3: Mid-month joiner scheduledWorkingDays = 11 (Nov 16-30 tenure)');
+  assert(dCase3.standardWorkingDays === 20, 'Case 3: Department standardWorkingDays remains 20');
+  assert(dCase3.payableDays === 11, 'Case 3: 11 present days within active tenure');
+  assert(dCase3.lopDays === 0, 'Case 3: Pre-joining days are NOT classified as LOP (lopDays = 0)');
+  assert(dCase3.dailySalary === 3000, 'Case 3: Daily salary uses standard 20 days denominator (60000 / 20 = 3000)');
+  assert(dCase3.netSalary === 33000, 'Case 3: Prorated net salary = ₹33,000 (11 * 3,000)');
+  assert(dCase3.deductions === 27000, 'Case 3: Deductions = ₹27,000 (pre-employment proration)');
+
+  // Case 4: Employee joins on the last day (2026-11-30)
+  const userCase4 = await User.create({ firstName: 'Case', lastName: 'Four', email: 'case4@example.com', password: 'password123', role: 'STAFF', isActive: true });
+  const empCase4 = await Employee.create({
+    employeeId: 'EMP_CASE4',
+    user: userCase4._id,
+    firstName: 'Joined',
+    lastName: 'LastDay',
+    email: 'case4@example.com',
+    department: 'Tech',
+    designation: 'Developer',
+    salary: 60000,
+    paidLeaveAllowance: 1,
+    status: 'ACTIVE',
+    joiningDate: new Date('2026-11-30T00:00:00.000Z')
+  });
+  await Attendance.create({ employee: empCase4._id, date: new Date('2026-11-30T00:00:00.000Z'), checkIn: new Date('2026-11-30T00:00:00.000Z'), status: 'PRESENT', workMode: 'Office' });
+  const resCase4 = await request(`/api/hr/payroll/employees/${empCase4._id}?month=11&year=2026`, { headers: { Authorization: `Bearer ${hrToken}` } });
+  const dCase4 = resCase4.body.data;
+  assert(dCase4.scheduledWorkingDays === 1, 'Case 4: Last-day joiner scheduledWorkingDays = 1');
+  assert(dCase4.payableDays === 1, 'Case 4: payableDays = 1');
+  assert(dCase4.lopDays === 0, 'Case 4: lopDays = 0');
+  assert(dCase4.netSalary === 3000, 'Case 4: netSalary = ₹3,000 (1 * 3,000)');
+  assert(dCase4.deductions === 57000, 'Case 4: deductions = ₹57,000');
+
+  // Case 5: Employee has a future joining date (2026-12-01)
+  const userCase5 = await User.create({ firstName: 'Case', lastName: 'Five', email: 'case5@example.com', password: 'password123', role: 'STAFF', isActive: true });
+  const empCase5 = await Employee.create({
+    employeeId: 'EMP_CASE5',
+    user: userCase5._id,
+    firstName: 'Future',
+    lastName: 'Hire',
+    email: 'case5@example.com',
+    department: 'Tech',
+    designation: 'Developer',
+    salary: 60000,
+    paidLeaveAllowance: 1,
+    status: 'ACTIVE',
+    joiningDate: new Date('2026-12-01T00:00:00.000Z')
+  });
+  // Check employee is excluded from payroll list API
+  const resListNov = await request(`/api/hr/payroll/employees?month=11&year=2026&search=EMP_CASE5`, { headers: { Authorization: `Bearer ${hrToken}` } });
+  assert(resListNov.body.data.length === 0, 'Case 5: Future hire is excluded from November payroll list API');
+  // Check direct query returns safe zeroed representation
+  const resCase5 = await request(`/api/hr/payroll/employees/${empCase5._id}?month=11&year=2026`, { headers: { Authorization: `Bearer ${hrToken}` } });
+  const dCase5 = resCase5.body.data;
+  assert(dCase5.scheduledWorkingDays === 0, 'Case 5: Future hire scheduledWorkingDays = 0');
+  assert(dCase5.payableDays === 0, 'Case 5: Future hire payableDays = 0');
+  assert(dCase5.netSalary === 0, 'Case 5: Future hire netSalary = 0');
+  assert(dCase5.lopDays === 0, 'Case 5: Future hire lopDays = 0');
+  assert(dCase5.isFutureJoiner === true, 'Case 5: isFutureJoiner flag set to true');
+
+  // Case 6: Employee resigns mid-month (resignationDate: 2026-11-13)
+  const userCase6 = await User.create({ firstName: 'Case', lastName: 'Six', email: 'case6@example.com', password: 'password123', role: 'STAFF', isActive: true });
+  const empCase6 = await Employee.create({
+    employeeId: 'EMP_CASE6',
+    user: userCase6._id,
+    firstName: 'Resigned',
+    lastName: 'MidMonth',
+    email: 'case6@example.com',
+    department: 'Tech',
+    designation: 'Developer',
+    salary: 60000,
+    paidLeaveAllowance: 1,
+    status: 'RESIGNED',
+    joiningDate: new Date('2026-01-01T00:00:00.000Z'),
+    resignationDate: new Date('2026-11-13T00:00:00.000Z')
+  });
+  // Eligible period: Nov 1 to Nov 13 -> 9 working days + 1 holiday on Nov 12
+  for (let d = 1; d <= 13; d++) {
+    const dt = new Date(Date.UTC(2026, 10, d));
+    if (dt.getUTCDay() >= 1 && dt.getUTCDay() <= 5 && d !== 12) {
+      await Attendance.create({ employee: empCase6._id, date: dt, checkIn: dt, status: 'PRESENT', workMode: 'Office' });
+    }
+  }
+  const resCase6 = await request(`/api/hr/payroll/employees/${empCase6._id}?month=11&year=2026`, { headers: { Authorization: `Bearer ${hrToken}` } });
+  const dCase6 = resCase6.body.data;
+  assert(dCase6.scheduledWorkingDays === 9, 'Case 6: Resigned employee scheduledWorkingDays = 9 (Nov 1-13 minus holiday)');
+  assert(dCase6.payableDays === 10, 'Case 6: payableDays = 10 (9 present + 1 holiday)');
+  assert(dCase6.lopDays === 0, 'Case 6: Post-resignation days are NOT classified as LOP (lopDays = 0)');
+  assert(dCase6.netSalary === 30000, 'Case 6: Prorated net salary = ₹30,000 (10 * 3,000)');
+  assert(dCase6.deductions === 30000, 'Case 6: Deductions = ₹30,000');
+
   console.log('\n================================================================');
   console.log('   ALL 21 ATTENDANCE-BASED PAYROLL VERIFICATIONS PASSED!       ');
   console.log('================================================================\n');

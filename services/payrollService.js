@@ -51,11 +51,21 @@ class PayrollService {
    */
   buildPayrollEmployeeFilter(year, month, options = {}) {
     const startOfMonth = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0));
+    const endOfMonth = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
     const filter = {
       isDeleted: { $ne: true }
     };
 
     const andConditions = [];
+
+    // Exclude employees whose joining date is after the payroll month's end date
+    andConditions.push({
+      $or: [
+        { joiningDate: { $lte: endOfMonth } },
+        { joiningDate: null },
+        { joiningDate: { $exists: false } }
+      ]
+    });
 
     // Exclude TERMINATED employees and employees who resigned prior to target month
     andConditions.push({
@@ -167,8 +177,88 @@ class PayrollService {
     const startOfMonth = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0));
     const endOfMonth = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
     const daysInMonth = new Date(year, month, 0).getDate();
+    const monthPadded = String(month).padStart(2, '0');
+    const startOfMonthKey = `${year}-${monthPadded}-01`;
+    const endOfMonthKey = `${year}-${monthPadded}-${String(daysInMonth).padStart(2, '0')}`;
 
-    // 1. Resolve actual DepartmentSchedule from database
+    // 1. Exclude employees whose joining date is after the payroll month's end date
+    if (employee.joiningDate) {
+      const joinKey = toDateKey(employee.joiningDate);
+      if (joinKey && joinKey > endOfMonthKey) {
+        return {
+          employee: {
+            id: employee._id,
+            employeeId: employee.employeeId,
+            firstName: employee.firstName,
+            lastName: employee.lastName,
+            name: `${employee.firstName || ''} ${employee.lastName || ''}`.trim(),
+            department: employee.department,
+            designation: employee.designation,
+            status: employee.status,
+            salary: employee.salary || 0,
+            monthlyBaseSalary: employee.salary || 0,
+            salaryCurrency: employee.salaryCurrency || 'INR'
+          },
+          year,
+          month,
+          calendarDays: daysInMonth,
+          scheduledWorkingDays: 0,
+          workingDays: 0,
+          standardWorkingDays: 0,
+          eligibleWorkingDays: 0,
+          weeklyOffs: 0,
+          holidays: 0,
+          presentDays: 0,
+          totalPresentDays: 0,
+          halfDays: 0,
+          wfhDays: 0,
+          approvedLeaves: 0,
+          approvedPaidLeaveDays: 0,
+          paidLeaveAllowance: 0,
+          paidLeaveDaysConsumed: 0,
+          paidLeaveDays: 0,
+          approvedUnpaidLeaveDays: 0,
+          unpaidLeaveDays: 0,
+          lopDays: 0,
+          unresolvedConflictCount: 0,
+          hasUnresolvedConflicts: false,
+          conflicts: [],
+          payableDays: 0,
+          monthlyBaseSalary: employee.salary || 0,
+          grossSalary: employee.salary || 0,
+          grossPayableSalary: employee.salary || 0,
+          dailySalary: 0,
+          dailyRate: 0,
+          lopDeduction: 0,
+          deductions: 0,
+          netSalary: 0,
+          netPayoutAmount: 0,
+          netPay: 0,
+          isFutureJoiner: true
+        };
+      }
+    }
+
+    // Determine eligible employment date range within this month
+    let effectiveStartKey = startOfMonthKey;
+    if (employee.joiningDate) {
+      const joinKey = toDateKey(employee.joiningDate);
+      if (joinKey && joinKey > startOfMonthKey) {
+        effectiveStartKey = joinKey;
+      }
+    }
+
+    let effectiveEndKey = endOfMonthKey;
+    if (employee.status === 'RESIGNED' && employee.resignationDate) {
+      const resKey = toDateKey(employee.resignationDate);
+      if (resKey && resKey < endOfMonthKey) {
+        effectiveEndKey = resKey;
+      }
+    }
+
+    const isEligibleDate = (dateKey) => dateKey >= effectiveStartKey && dateKey <= effectiveEndKey;
+
+    // Resolve actual DepartmentSchedule from database
     let schedule = null;
     if (DepartmentSchedule.getEffectiveSchedule) {
       schedule = await DepartmentSchedule.getEffectiveSchedule(employee.department, monthDate);
@@ -179,12 +269,40 @@ class PayrollService {
     }
 
     const calendar = this.getDepartmentMonthCalendar(year, month, employee.department, schedule);
-    const { scheduledWorkingDays, weeklyOffs, holidays, workingDaysOfWeek, holidaysList } = calendar;
+    const { scheduledWorkingDays: monthScheduledWorkingDays, weeklyOffs: monthWeeklyOffs, holidays: monthHolidays, workingDaysOfWeek, holidaysList } = calendar;
     const isScheduledWorkDate = (dateKey) => {
       const [dateYear, dateMonth, dateDay] = dateKey.split('-').map(Number);
       const weekday = new Date(dateYear, dateMonth - 1, dateDay).getDay();
       return workingDaysOfWeek.includes(weekday) && !holidaysList.includes(dateKey);
     };
+
+    // Calculate scheduled working days, weekly offs, and holidays for this employee's eligible employment period
+    let eligibleScheduledWorkingDays = 0;
+    let eligibleWeeklyOffs = 0;
+    let eligibleHolidays = 0;
+
+    for (let day = 1; day <= daysInMonth; day++) {
+      const dayPadded = String(day).padStart(2, '0');
+      const dKey = `${year}-${monthPadded}-${dayPadded}`;
+      if (!isEligibleDate(dKey)) continue;
+
+      const dt = new Date(year, month - 1, day);
+      const dayOfWeek = dt.getDay();
+      const isWeeklyOff = !workingDaysOfWeek.includes(dayOfWeek);
+      const isHoliday = holidaysList.includes(dKey);
+
+      if (isWeeklyOff) {
+        eligibleWeeklyOffs++;
+      } else if (isHoliday) {
+        eligibleHolidays++;
+      } else {
+        eligibleScheduledWorkingDays++;
+      }
+    }
+
+    const scheduledWorkingDays = eligibleScheduledWorkingDays;
+    const weeklyOffs = eligibleWeeklyOffs;
+    const holidays = eligibleHolidays;
 
     // 2. Query attendance records for the month
     const attendanceRecords = await Attendance.find({
@@ -196,7 +314,7 @@ class PayrollService {
     const attendanceByDate = new Map();
     for (const record of attendanceRecords) {
       const dKey = toDateKey(record.date);
-      if (!dKey) continue;
+      if (!dKey || !isEligibleDate(dKey)) continue;
       const status = (record.status || '').toUpperCase();
       const isPresentOrHalf = status === 'PRESENT' || status === 'HALF_DAY' || (status === 'LATE' && record.checkIn != null);
       if (!isPresentOrHalf) continue;
@@ -232,6 +350,7 @@ class PayrollService {
         const monthPadded = String(month).padStart(2, '0');
         const dayPadded = String(day).padStart(2, '0');
         const dKey = `${year}-${monthPadded}-${dayPadded}`;
+        if (!isEligibleDate(dKey)) continue;
         if (!leavesByDate.has(dKey)) {
           leavesByDate.set(dKey, []);
         }
@@ -414,7 +533,7 @@ class PayrollService {
     }
 
     // 7. Salary Calculations
-    // Formula: Daily Salary = Monthly Base Salary / Scheduled Working Days
+    // Formula: Daily Salary = Monthly Base Salary / Standard Scheduled Working Days
     // Net Salary = Daily Salary * Payable Days
     // 0 payable days = ₹0 salary!
     const grossSalary = employee.salary || 0;
@@ -426,14 +545,14 @@ class PayrollService {
       scheduledWorkingDays + holidays,
       presentAttendanceDays + approvedPaidLeaveDays + holidays
     );
-    const dailyRatePrecise = scheduledWorkingDays > 0 ? (grossSalary / scheduledWorkingDays) : 0;
+    const dailyRatePrecise = monthScheduledWorkingDays > 0 ? (grossSalary / monthScheduledWorkingDays) : 0;
     const dailySalary = Math.round(dailyRatePrecise * 100) / 100;
 
     let netPay = 0;
     if (payableDays <= 0 || grossSalary <= 0 || scheduledWorkingDays <= 0) {
       netPay = 0;
-    } else if (payableDays >= scheduledWorkingDays) {
-      // Full working days worked/eligible -> exact full monthly base salary
+    } else if (payableDays >= monthScheduledWorkingDays) {
+      // Full working days worked across full month -> exact full monthly base salary
       netPay = grossSalary;
     } else {
       netPay = Math.round(dailyRatePrecise * payableDays * 100) / 100;
@@ -462,7 +581,8 @@ class PayrollService {
       calendarDays: daysInMonth,
       scheduledWorkingDays,
       workingDays: scheduledWorkingDays,
-      standardWorkingDays: scheduledWorkingDays, // backward compatibility
+      standardWorkingDays: monthScheduledWorkingDays,
+      eligibleWorkingDays: scheduledWorkingDays,
       weeklyOffs,
       holidays,
       // Attendance breakdown

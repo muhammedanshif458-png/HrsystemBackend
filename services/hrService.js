@@ -224,18 +224,29 @@ class HRService {
 
 const totalPages = Math.ceil(total / limit) || 1;
 
-const enrichedEmployees = employees.map(emp => ({
-  ...emp,
-  id: emp._id ? emp._id.toString() : '',
-  name: `${emp.firstName || ''} ${emp.lastName || ''}`.trim(),
-  phoneNumber: emp.phone || '',
-  role: emp.designation || (emp.user?.role === 'HR' ? 'HR' : 'Staff'),
-  employmentStatus: emp.status,
-  isResigned: emp.status === 'RESIGNED',
-  isDeactivated: emp.status === 'INACTIVE',
-  resignationDate: emp.resignationDate || null,
-  resignationReason: emp.resignationReason || ''
-}));
+const enrichedEmployees = employees.map(emp => {
+  const first = (emp.firstName || '').trim();
+  const last = (emp.lastName || '').trim();
+  let displayName = (emp.name || '').trim();
+  if (!displayName || (first && last && first.toLowerCase() === last.toLowerCase() && displayName.toLowerCase() === `${first.toLowerCase()} ${last.toLowerCase()}`)) {
+    if (!first) displayName = last;
+    else if (!last) displayName = first;
+    else if (first.toLowerCase() === last.toLowerCase()) displayName = first;
+    else displayName = `${first} ${last}`;
+  }
+  return {
+    ...emp,
+    id: emp._id ? emp._id.toString() : '',
+    name: displayName,
+    phoneNumber: emp.phone || '',
+    role: emp.designation || (emp.user?.role === 'HR' ? 'HR' : 'Staff'),
+    employmentStatus: emp.status,
+    isResigned: emp.status === 'RESIGNED',
+    isDeactivated: emp.status === 'INACTIVE',
+    resignationDate: emp.resignationDate || null,
+    resignationReason: emp.resignationReason || ''
+  };
+});
 
 return {
   employees: enrichedEmployees,
@@ -257,9 +268,11 @@ return {
   if (!data.firstName && fullNameInput) {
     const parts = String(fullNameInput).trim().split(/\s+/);
     data.firstName = parts[0];
-    data.lastName = parts.slice(1).join(' ') || parts[0];
+    data.lastName = parts.slice(1).join(' ');
   }
-  if (!data.lastName) data.lastName = data.firstName;
+  if (data.lastName === undefined || data.lastName === null) {
+    data.lastName = '';
+  }
   // Support 'phoneNumber' field from Flutter in addition to 'phone'
   if (!data.phone && data.phoneNumber) data.phone = data.phoneNumber;
 
@@ -455,14 +468,13 @@ return {
   if (rawName) {
     const parts = rawName.split(/\s+/);
     updateData.firstName = parts[0];
-    updateData.lastName = parts.slice(1).join(' ') || parts[0];
+    updateData.lastName = parts.slice(1).join(' ');
   } else if (updateData.firstName && updateData.lastName === undefined) {
-    // If only firstName is provided, preserve existing lastName or fallback
     if (!employee.lastName) {
-      updateData.lastName = updateData.firstName;
+      updateData.lastName = '';
     }
   } else if (updateData.firstName && updateData.lastName !== undefined && !String(updateData.lastName).trim()) {
-    updateData.lastName = updateData.firstName;
+    updateData.lastName = '';
   }
 
   // Support phoneNumber field from Flutter in addition to phone

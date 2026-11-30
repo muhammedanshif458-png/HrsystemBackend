@@ -230,6 +230,22 @@ class TaskService {
 
     task.status = status.toLowerCase();
     await task.save();
+
+    if (task.status === 'done') {
+      try {
+        const socketService = require('./socketService');
+        socketService.emitTaskCompleted({
+          taskId: task._id.toString(),
+          employeeId: emp.employeeId,
+          employeeName: `${emp.firstName || ''} ${emp.lastName || ''}`.trim(),
+          title: task.title || '',
+          description: task.description || '',
+          department: task.department || '',
+          status: 'done'
+        });
+      } catch (_) {}
+    }
+
     return task;
   }
 }

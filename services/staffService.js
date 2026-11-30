@@ -925,6 +925,22 @@ class StaffService {
     });
 
     await leave.save();
+
+    try {
+      const socketService = require('./socketService');
+      socketService.emitLeaveApplied({
+        leaveId: leave._id.toString(),
+        employeeId: employee.employeeId,
+        employeeName: `${employee.firstName || ''} ${employee.lastName || ''}`.trim(),
+        leaveType: leave.leaveType,
+        startDate: leave.startDate,
+        endDate: leave.endDate,
+        daysCount: leave.totalDays ?? leave.duration ?? 1,
+        status: leave.status,
+        reason: leave.reason || ''
+      });
+    } catch (_) {}
+
     return enrichLeaveResponse(leave, 'staff', employee);
   }
 
@@ -1015,6 +1031,20 @@ class StaffService {
 
     leave.status = 'CANCELLED';
     await leave.save();
+
+    try {
+      const socketService = require('./socketService');
+      socketService.emitLeaveCancelled({
+        leaveId: leave._id.toString(),
+        employeeId: employee.employeeId,
+        employeeName: `${employee.firstName || ''} ${employee.lastName || ''}`.trim(),
+        leaveType: leave.leaveType,
+        startDate: leave.startDate,
+        endDate: leave.endDate,
+        status: 'cancelled',
+        reason: leave.reason || ''
+      });
+    } catch (_) {}
 
     return enrichLeaveResponse(leave, 'staff', employee);
   }

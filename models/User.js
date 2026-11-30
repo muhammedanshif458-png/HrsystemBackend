@@ -11,8 +11,8 @@ const userSchema = new mongoose.Schema(
     },
     lastName: {
       type: String,
-      required: [true, 'Last name is required'],
-      trim: true
+      trim: true,
+      default: ''
     },
     email: {
       type: String,

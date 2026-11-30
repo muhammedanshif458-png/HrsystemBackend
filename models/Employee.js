@@ -44,8 +44,8 @@ const employeeSchema = new mongoose.Schema(
     },
     lastName: {
       type: String,
-      required: [true, 'Last name is required'],
-      trim: true
+      trim: true,
+      default: ''
     },
     email: {
       type: String,
@@ -84,7 +84,7 @@ const employeeSchema = new mongoose.Schema(
     },
     joiningDate: {
       type: Date,
-      default: Date.now
+      default: null
     },
     employmentType: {
       type: String,
@@ -202,7 +202,14 @@ const employeeSchema = new mongoose.Schema(
 );
 
 employeeSchema.virtual('name').get(function() {
-  return `${this.firstName || ''} ${this.lastName || ''}`.trim();
+  const first = (this.firstName || '').trim();
+  const last = (this.lastName || '').trim();
+  if (!first) return last;
+  if (!last) return first;
+  if (first.toLowerCase() === last.toLowerCase()) {
+    return first;
+  }
+  return `${first} ${last}`;
 });
 
 employeeSchema.virtual('phoneNumber').get(function() {

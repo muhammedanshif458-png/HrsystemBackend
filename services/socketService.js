@@ -85,8 +85,34 @@ class SocketService {
         });
       }
 
+      // Automatically join authenticated HR and Super Admin to hr_notifications room
+      if (role === 'HR' || role === 'SUPER_ADMIN') {
+        socket.join('hr_notifications');
+        socket.emit('joined_room', {
+          room: 'hr_notifications',
+          autoJoined: true
+        });
+      }
+
       socket.join('company');
       socket.emit('joined_room', { conversationType: 'COMPANY', conversationId: 'company', room: 'company', autoJoined: true });
+
+      // Explicit join_hr_notifications request
+      socket.on('join_hr_notifications', (_data, callback) => {
+        try {
+          if (role !== 'HR' && role !== 'SUPER_ADMIN') {
+            const errMessage = 'Unauthorized: Only HR or Admin can join hr_notifications';
+            if (typeof callback === 'function') callback({ success: false, error: errMessage });
+            return socket.emit('error', { message: errMessage });
+          }
+          socket.join('hr_notifications');
+          if (typeof callback === 'function') callback({ success: true, room: 'hr_notifications' });
+          socket.emit('joined_room', { room: 'hr_notifications' });
+        } catch (err) {
+          if (typeof callback === 'function') callback({ success: false, error: err.message });
+          socket.emit('error', { message: err.message });
+        }
+      });
 
       // Explicit join_department request (HR switching departments or staff joining)
       socket.on('join_department', ({ departmentKey }, callback) => {
@@ -177,23 +203,47 @@ class SocketService {
   }
 
   /**
-   * Broadcast a newly persisted message to the canonical department room
+   * Broadcast a newly persisted message to the canonical department room and HR notifications room
    */
   emitNewMessage(deptKey, formattedMessage) {
     if (!io) return;
     const room = `department:${deptKey}`;
-    // Emit both canonical 'new_message' and 'message_received' for Flutter compatibility
-    io.to(room).emit('new_message', formattedMessage);
-    io.to(room).emit('message_received', formattedMessage);
+    // Broadcast to department room and hr_notifications with native Socket.IO deduplication
+    io.to(room).to('hr_notifications').emit('new_message', formattedMessage);
+    io.to(room).to('hr_notifications').emit('message_received', formattedMessage);
   }
 
   /**
-   * Broadcast message deletion event to the canonical department room
+   * Broadcast message deletion event to the canonical department room and HR notifications room
    */
   emitMessageDeleted(deptKey, data) {
     if (!io) return;
     const room = `department:${deptKey}`;
-    io.to(room).emit('message_deleted', data);
+    io.to(room).to('hr_notifications').emit('message_deleted', data);
+  }
+
+  /**
+   * Broadcast leave applied event to authenticated HR users
+   */
+  emitLeaveApplied(leaveData) {
+    if (!io) return;
+    io.to('hr_notifications').emit('leave_applied', leaveData);
+  }
+
+  /**
+   * Broadcast leave cancelled event to authenticated HR users
+   */
+  emitLeaveCancelled(leaveData) {
+    if (!io) return;
+    io.to('hr_notifications').emit('leave_cancelled', leaveData);
+  }
+
+  /**
+   * Broadcast task completed event to authenticated HR users
+   */
+  emitTaskCompleted(taskData) {
+    if (!io) return;
+    io.to('hr_notifications').emit('task_completed', taskData);
   }
 
   emitCompanyNewMessage(message) {
