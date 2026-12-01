@@ -4,6 +4,7 @@ const Employee = require('../models/Employee');
 const { AppError } = require('../middleware/errorMiddleware');
 const env = require('../config/env');
 const { getDateKey } = require('../utils/attendanceSchedule');
+const feedbackService = require('./dailyUpdateFeedbackService');
 
 // Today's date (YYYY-MM-DD) in the company time zone, not UTC: an update
 // submitted in India before 05:30 IST must still belong to "today".
@@ -144,6 +145,9 @@ class DailyUpdateService {
       isDeleted: false
     };
 
+    const reviewStatus = feedbackService.parseReviewStatus(query.reviewStatus);
+    if (reviewStatus) filter.reviewStatus = reviewStatus;
+
     if (query.date && typeof query.date === 'string' && query.date.trim()) {
       filter.date = query.date.trim().split('T')[0];
     } else if (query.startDate && query.endDate) {
@@ -170,7 +174,7 @@ class DailyUpdateService {
     const totalPages = Math.ceil(total / limit) || 1;
 
     return {
-      updates: items.map(formatDailyUpdate),
+      updates: await feedbackService.attachFeedback(items.map(formatDailyUpdate), items),
       pagination: {
         page,
         limit,
@@ -236,7 +240,8 @@ class DailyUpdateService {
       throw new AppError('Forbidden: You can only view your own daily work updates', 403);
     }
 
-    return formatDailyUpdate(update);
+    const [withFeedback] = await feedbackService.attachFeedback([formatDailyUpdate(update)], [update.toObject()]);
+    return withFeedback;
   }
 
   /**
@@ -248,6 +253,9 @@ class DailyUpdateService {
     const skip = (page - 1) * limit;
 
     const filter = { isDeleted: false };
+
+    const reviewStatus = feedbackService.parseReviewStatus(query.reviewStatus);
+    if (reviewStatus) filter.reviewStatus = reviewStatus;
 
     // Filter by employee (Mongo ID, string employeeId e.g. EMP1001, or staffId)
     const empIdentifier = (query.employeeId || query.employee || query.staffId || '').toString().trim();
@@ -319,7 +327,7 @@ class DailyUpdateService {
     const totalPages = Math.ceil(total / limit) || 1;
 
     return {
-      updates: items.map(formatDailyUpdate),
+      updates: await feedbackService.attachFeedback(items.map(formatDailyUpdate), items, { includeComments: false }),
       pagination: {
         page,
         limit,
@@ -344,7 +352,8 @@ class DailyUpdateService {
       throw new AppError('Daily update not found', 404);
     }
 
-    return formatDailyUpdate(update);
+    const [withFeedback] = await feedbackService.attachFeedback([formatDailyUpdate(update)], [update.toObject()]);
+    return withFeedback;
   }
 
   /**

@@ -54,6 +54,30 @@ const dailyUpdateSchema = new mongoose.Schema(
     isDeleted: {
       type: Boolean,
       default: false
+    },
+    // HR review workflow
+    reviewStatus: {
+      type: String,
+      enum: {
+        values: ['PENDING', 'REVIEWED'],
+        message: '{VALUE} is not a valid review status (PENDING, REVIEWED)'
+      },
+      default: 'PENDING'
+    },
+    reviewedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null
+    },
+    reviewedAt: {
+      type: Date,
+      default: null
+    },
+    // When the staff member last opened the HR feedback on this update.
+    // HR comments created after this time count as unread.
+    staffLastSeenAt: {
+      type: Date,
+      default: null
     }
   },
   {
@@ -67,6 +91,7 @@ dailyUpdateSchema.index({ department: 1, date: -1 });
 dailyUpdateSchema.index({ date: -1 });
 dailyUpdateSchema.index({ isDeleted: 1 });
 dailyUpdateSchema.index({ createdAt: -1 });
+dailyUpdateSchema.index({ employee: 1, reviewStatus: 1 });
 
 const DailyUpdate = mongoose.model('DailyUpdate', dailyUpdateSchema);
 

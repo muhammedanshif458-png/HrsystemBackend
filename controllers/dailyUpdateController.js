@@ -1,5 +1,15 @@
 const dailyUpdateService = require('../services/dailyUpdateService');
 const { sendSuccess } = require('../utils/response');
+const feedbackService = require('../services/dailyUpdateFeedbackService');
+
+// Small wrapper: run a service call and send its result as a success response.
+const handle = (message, fn, statusCode = 200) => async (req, res, next) => {
+  try {
+    return sendSuccess(res, message, await fn(req), statusCode);
+  } catch (err) {
+    next(err);
+  }
+};
 
 class DailyUpdateController {
   /**
@@ -125,6 +135,52 @@ class DailyUpdateController {
       next(err);
     }
   }
+
+  // ── Feedback: staff ───────────────────────────────────────────────────────
+  // GET /api/staff/daily-updates/:id/comments
+  staffGetComments = handle('Comments fetched successfully',
+    (req) => feedbackService.staffGetComments(req.user, req.params.id));
+
+  // POST /api/staff/daily-updates/:id/comments  { text, parentId? }
+  staffReply = handle('Reply posted successfully',
+    (req) => feedbackService.staffReply(req.user, req.params.id, req.body), 201);
+
+  // PUT /api/staff/daily-updates/:id/comments/:commentId  { text }
+  staffEditReply = handle('Reply updated successfully',
+    (req) => feedbackService.staffEditReply(req.user, req.params.id, req.params.commentId, req.body));
+
+  // DELETE /api/staff/daily-updates/:id/comments/:commentId
+  staffDeleteReply = handle('Reply deleted successfully',
+    (req) => feedbackService.staffDeleteReply(req.user, req.params.id, req.params.commentId));
+
+  // POST /api/staff/daily-updates/:id/feedback/seen
+  staffMarkFeedbackSeen = handle('Feedback marked as seen',
+    (req) => feedbackService.staffMarkFeedbackSeen(req.user, req.params.id));
+
+  // GET /api/staff/daily-updates/feedback/summary
+  staffFeedbackSummary = handle('Daily update summary fetched successfully',
+    (req) => feedbackService.staffSummary(req.user));
+
+  // ── Feedback: HR / Super Admin ────────────────────────────────────────────
+  // GET /api/hr/daily-updates/:id/comments
+  hrGetComments = handle('Comments fetched successfully',
+    (req) => feedbackService.hrGetComments(req.params.id));
+
+  // POST /api/hr/daily-updates/:id/comments  { text, parentId? }
+  hrComment = handle('Comment posted successfully',
+    (req) => feedbackService.hrComment(req.user, req.params.id, req.body), 201);
+
+  // PUT /api/hr/daily-updates/:id/comments/:commentId  { text }
+  hrEditComment = handle('Comment updated successfully',
+    (req) => feedbackService.hrEditComment(req.user, req.params.id, req.params.commentId, req.body));
+
+  // DELETE /api/hr/daily-updates/:id/comments/:commentId
+  hrDeleteComment = handle('Comment deleted successfully',
+    (req) => feedbackService.hrDeleteComment(req.user, req.params.id, req.params.commentId));
+
+  // PATCH /api/hr/daily-updates/:id/review  { status: PENDING | REVIEWED }
+  hrSetReviewStatus = handle('Review status updated successfully',
+    (req) => feedbackService.hrSetReviewStatus(req.user, req.params.id, req.body?.status ?? req.body?.reviewStatus));
 }
 
 module.exports = new DailyUpdateController();
