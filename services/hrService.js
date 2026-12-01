@@ -116,7 +116,7 @@ class HRService {
       User.find({ isActive: false }).select('_id').lean(),
       Employee.find({ status: 'ACTIVE', isDeleted: { $ne: true } }).select('_id').lean(),
       Attendance.find({ date: { $gte: startOfDay, $lte: endOfDay } })
-        .select('employee status late isLate checkIn workMode createdAt date scheduledCheckIn scheduleSnapshot')
+        .select('employee status late isLate checkIn checkOut checkOutTime workMode createdAt date scheduledCheckIn scheduleSnapshot')
         .populate('employee', 'status workMode department')
         .sort({ checkIn: -1, createdAt: -1 })
         .lean(),
@@ -140,14 +140,44 @@ class HRService {
       });
     }
 
+    const activeIds = new Set(active.map(employee => String(employee._id)));
+    const byEmployeeToday = new Map();
+    for (const row of todayRows) {
+      const id = row.employee?._id ? String(row.employee._id) : String(row.employee);
+      if (activeIds.has(id) && !byEmployeeToday.has(id)) {
+        byEmployeeToday.set(id, row);
+      }
+    }
+    const uniqueTodayRows = [...byEmployeeToday.values()];
+    const isPresentRow = (row) => Boolean(
+      row && (['PRESENT', 'HALF_DAY'].includes(row.status) || (row.status === 'LATE' && row.checkIn != null))
+    );
+    const isCheckedOutRow = (row) => Boolean(
+      row && (row.checkOut != null || row.checkOutTime != null || /^checked[\s_-]?out$/i.test(String(row.status || '')))
+    );
+    const presentRowsToday = uniqueTodayRows.filter(isPresentRow);
+    const checkedOutCount = presentRowsToday.filter(isCheckedOutRow).length;
+    const checkingCount = presentRowsToday.filter(row => !isCheckedOutRow(row)).length;
+    const presentEmployeeIds = new Set(
+      presentRowsToday.map(row => (row.employee?._id ? String(row.employee._id) : String(row.employee)))
+    );
+    const approvedLeaveEmployeeIds = new Set();
+    for (const leave of approvedTodayLeaves || []) {
+      const id = leave?.employee?._id ? String(leave.employee._id) : String(leave?.employee || '');
+      if (id && activeIds.has(id)) {
+        approvedLeaveEmployeeIds.add(id);
+      }
+    }
+    const coveredEmployeeIds = new Set([...presentEmployeeIds, ...approvedLeaveEmployeeIds]);
+
     const metrics = summarizeAttendanceDay({
       activeEmployeeIds: active.map(employee => employee._id),
       attendanceRows: todayRows,
       approvedLeaveRows: approvedTodayLeaves,
       dateKey: dateKey || getDateKey(new Date(), 'Asia/Kolkata')
     });
-    const eligibleEmployees = Math.max(0, activeEmployees - (metrics.onLeaveToday || 0));
-    const notCheckedIn = Math.max(0, eligibleEmployees - (metrics.todayPresent || 0));
+    const eligibleEmployees = Math.max(0, activeEmployees - approvedLeaveEmployeeIds.size);
+    const notCheckedIn = Math.max(0, activeIds.size - coveredEmployeeIds.size);
     return {
       totalEmployees,
       totalStaff: totalEmployees,
@@ -162,6 +192,12 @@ class HRService {
       resignedLast30Days,
       ...metrics,
       presentToday: metrics.todayPresent || 0,
+      todayCheckedIn: checkingCount,
+      checkingCount,
+      checkedInCount: checkingCount,
+      checking: checkingCount,
+      checkedOutCount,
+      todayCheckedOut: checkedOutCount,
       todayWfh: metrics.todayWfh,
       wfhToday: metrics.todayWfh,
       wfh: metrics.todayWfh,
