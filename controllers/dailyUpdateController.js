@@ -16,6 +16,19 @@ class DailyUpdateController {
   }
 
   /**
+   * STAFF: Edit own daily update
+   * PUT /api/staff/daily-updates/:id
+   */
+  async updateStaffDailyUpdate(req, res, next) {
+    try {
+      const update = await dailyUpdateService.updateStaffDailyUpdate(req.user, req.params.id, req.body);
+      return sendSuccess(res, 'Daily work update saved successfully', update);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
    * STAFF: Get own daily updates
    * GET /api/staff/daily-updates
    */

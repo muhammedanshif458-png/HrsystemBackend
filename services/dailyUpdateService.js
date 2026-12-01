@@ -2,6 +2,12 @@ const mongoose = require('mongoose');
 const DailyUpdate = require('../models/DailyUpdate');
 const Employee = require('../models/Employee');
 const { AppError } = require('../middleware/errorMiddleware');
+const env = require('../config/env');
+const { getDateKey } = require('../utils/attendanceSchedule');
+
+// Today's date (YYYY-MM-DD) in the company time zone, not UTC: an update
+// submitted in India before 05:30 IST must still belong to "today".
+const todayKey = () => getDateKey(new Date(), env.birthdayTimeZone || 'Asia/Kolkata');
 
 /**
  * Format a daily update document into a clean, frontend-friendly object.
@@ -80,8 +86,8 @@ class DailyUpdateService {
   async submitDailyUpdate(user, updateData) {
     const employee = await this.getEmployeeOrThrow(user);
 
-    // Normalize date (YYYY-MM-DD)
-    let dateStr = new Date().toISOString().split('T')[0];
+    // Normalize date (YYYY-MM-DD), defaulting to today in the company time zone
+    let dateStr = todayKey();
     if (updateData.date && typeof updateData.date === 'string' && updateData.date.trim()) {
       const raw = updateData.date.trim();
       if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
@@ -172,6 +178,44 @@ class DailyUpdateService {
         totalPages
       }
     };
+  }
+
+  /**
+   * Staff: Edit one of their own daily updates (title / text / extras).
+   * Ownership is resolved from the authenticated user, never from the body.
+   */
+  async updateStaffDailyUpdate(user, id, updateData = {}) {
+    const employee = await this.getEmployeeOrThrow(user);
+
+    const update = await DailyUpdate.findOne({ _id: id, isDeleted: false });
+    if (!update) {
+      throw new AppError('Daily update not found', 404);
+    }
+    if (String(update.employee) !== String(employee._id)) {
+      throw new AppError('Forbidden: You can only edit your own daily work updates', 403);
+    }
+
+    const text = (updateData.updateText || updateData.workUpdate || updateData.text || updateData.description || '').trim();
+    if (!text) {
+      throw new AppError('Update text is required', 422);
+    }
+    update.updateText = text;
+    if (typeof updateData.title === 'string') update.title = updateData.title.trim();
+    if (Array.isArray(updateData.tasksCompleted)) {
+      update.tasksCompleted = updateData.tasksCompleted
+        .filter((t) => typeof t === 'string' && t.trim())
+        .map((t) => t.trim());
+    }
+    if (typeof updateData.blockers === 'string') update.blockers = updateData.blockers.trim();
+    if (updateData.hoursWorked !== undefined) {
+      update.hoursWorked = updateData.hoursWorked === null || updateData.hoursWorked === ''
+        ? null
+        : parseFloat(updateData.hoursWorked);
+    }
+
+    await update.save();
+    await update.populate('employee', 'firstName lastName employeeId email department designation profileImage');
+    return formatDailyUpdate(update);
   }
 
   /**

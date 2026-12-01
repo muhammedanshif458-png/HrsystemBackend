@@ -81,6 +81,7 @@ router.patch('/tasks/:id/status', staffOnly, taskController.updateStaffTaskStatu
 router.post('/daily-updates', staffOnly, dailyUpdateValidator, dailyUpdateController.submitDailyUpdate);
 router.get('/daily-updates', staffOnly, dailyUpdateController.getStaffDailyUpdates);
 router.get('/daily-updates/:id', staffOnly, dailyUpdateIdParamValidator, dailyUpdateController.getStaffDailyUpdateById);
+router.put('/daily-updates/:id', staffOnly, dailyUpdateIdParamValidator, dailyUpdateValidator, dailyUpdateController.updateStaffDailyUpdate);
 
 // Department Chat & Messaging
 router.get('/company-chat', departmentChatAuth, chatController.getCompanyConversation);
