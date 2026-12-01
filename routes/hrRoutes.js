@@ -144,6 +144,11 @@ router.post('/daily-updates/clear-all', dailyUpdateController.clearAllDailyUpdat
 router.delete('/daily-updates', dailyUpdateController.bulkDeleteDailyUpdates);
 router.post('/daily-updates/bulk-delete', dailyUpdateController.bulkDeleteDailyUpdates);
 router.get('/daily-updates/:id', mongoIdParamValidator, dailyUpdateController.getHRDailyUpdateById);
+router.get('/daily-updates/:id/comments', mongoIdParamValidator, dailyUpdateController.hrGetComments);
+router.post('/daily-updates/:id/comments', mongoIdParamValidator, dailyUpdateController.hrComment);
+router.put('/daily-updates/:id/comments/:commentId', mongoIdParamValidator, dailyUpdateController.hrEditComment);
+router.delete('/daily-updates/:id/comments/:commentId', mongoIdParamValidator, dailyUpdateController.hrDeleteComment);
+router.patch('/daily-updates/:id/review', mongoIdParamValidator, dailyUpdateController.hrSetReviewStatus);
 router.get('/employees/:id/daily-updates', dailyUpdateController.getEmployeeDailyUpdates);
 
 module.exports = router;

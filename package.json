@@ -37,7 +37,8 @@
     "test:leave-bulk-delete": "node scripts/verifyLeaveBulkDelete.js",
     "test:login-location-policy": "node scripts/verifyStaffLoginLocationPolicy.js",
     "test:departments": "node scripts/verifyDepartmentCountsAndLeadership.js",
-    "test:e2e": "node scripts/verifyFullHrStaffFlow.js"
+    "test:e2e": "node scripts/verifyFullHrStaffFlow.js",
+    "test:daily-feedback": "node scripts/verifyDailyUpdateFeedback.js"
   },
   "keywords": [
     "hr",

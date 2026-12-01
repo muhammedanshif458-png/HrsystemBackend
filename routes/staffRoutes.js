@@ -80,8 +80,15 @@ router.patch('/tasks/:id/status', staffOnly, taskController.updateStaffTaskStatu
 // Daily Work Updates (Staff submits and views own daily updates)
 router.post('/daily-updates', staffOnly, dailyUpdateValidator, dailyUpdateController.submitDailyUpdate);
 router.get('/daily-updates', staffOnly, dailyUpdateController.getStaffDailyUpdates);
+// Static path first so 'feedback' is not taken as an :id
+router.get('/daily-updates/feedback/summary', staffOnly, dailyUpdateController.staffFeedbackSummary);
 router.get('/daily-updates/:id', staffOnly, dailyUpdateIdParamValidator, dailyUpdateController.getStaffDailyUpdateById);
 router.put('/daily-updates/:id', staffOnly, dailyUpdateIdParamValidator, dailyUpdateValidator, dailyUpdateController.updateStaffDailyUpdate);
+router.get('/daily-updates/:id/comments', staffOnly, dailyUpdateIdParamValidator, dailyUpdateController.staffGetComments);
+router.post('/daily-updates/:id/comments', staffOnly, dailyUpdateIdParamValidator, dailyUpdateController.staffReply);
+router.put('/daily-updates/:id/comments/:commentId', staffOnly, dailyUpdateIdParamValidator, dailyUpdateController.staffEditReply);
+router.delete('/daily-updates/:id/comments/:commentId', staffOnly, dailyUpdateIdParamValidator, dailyUpdateController.staffDeleteReply);
+router.post('/daily-updates/:id/feedback/seen', staffOnly, dailyUpdateIdParamValidator, dailyUpdateController.staffMarkFeedbackSeen);
 
 // Department Chat & Messaging
 router.get('/company-chat', departmentChatAuth, chatController.getCompanyConversation);
