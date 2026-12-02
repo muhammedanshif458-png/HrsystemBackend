@@ -270,21 +270,29 @@ const applyLeaveValidator = [
     }),
   body('startDate')
     .notEmpty().withMessage('Start date is required')
-    .isISO8601().withMessage('Start date must be a valid date (YYYY-MM-DD)')
+    .isISO8601({ strict: true, strictSeparator: true }).withMessage('Start date must be a valid date (YYYY-MM-DD)')
     .custom((val) => {
       const d = new Date(val);
       if (isNaN(d.getTime())) {
+        throw new Error('Start date must be a valid date (YYYY-MM-DD)');
+      }
+      // Calendar dates must round-trip exactly; Date otherwise normalizes values
+      // such as February 30 into a date in March. Past dates are valid leave dates.
+      if (/^\d{4}-\d{2}-\d{2}$/.test(val) && d.toISOString().slice(0, 10) !== val) {
         throw new Error('Start date must be a valid date (YYYY-MM-DD)');
       }
       return true;
     }),
   body('endDate')
     .notEmpty().withMessage('End date is required')
-    .isISO8601().withMessage('End date must be a valid date (YYYY-MM-DD)')
+    .isISO8601({ strict: true, strictSeparator: true }).withMessage('End date must be a valid date (YYYY-MM-DD)')
     .custom((endDate, { req }) => {
       const start = new Date(req.body.startDate);
       const end = new Date(endDate);
       if (isNaN(end.getTime())) {
+        throw new Error('End date must be a valid date (YYYY-MM-DD)');
+      }
+      if (/^\d{4}-\d{2}-\d{2}$/.test(endDate) && end.toISOString().slice(0, 10) !== endDate) {
         throw new Error('End date must be a valid date (YYYY-MM-DD)');
       }
       if (end < start) {
