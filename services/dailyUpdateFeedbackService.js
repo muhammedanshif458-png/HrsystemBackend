@@ -236,14 +236,25 @@ class DailyUpdateFeedbackService {
         if (!lastFeedbackAt || c.createdAt > lastFeedbackAt) lastFeedbackAt = c.createdAt;
       }
     }
+    const pending = updates.filter((u) => (u.reviewStatus || 'PENDING') === 'PENDING').length;
+    const reviewed = updates.filter((u) => u.reviewStatus === 'REVIEWED').length;
     return {
+      total: updates.length,
+      pending,
+      reviewed,
+      newFeedback: unreadFeedback,
+      // Keep the original names in place for existing dashboard clients.
       totalUpdates: updates.length,
-      pending: updates.filter((u) => (u.reviewStatus || 'PENDING') === 'PENDING').length,
-      reviewed: updates.filter((u) => u.reviewStatus === 'REVIEWED').length,
       unreadFeedback,
       updatesWithUnreadFeedback,
       lastFeedbackAt
     };
+  }
+
+  /** Returns the authenticated staff member's unread HR feedback badge count. */
+  async staffUnreadFeedbackCount(user) {
+    const summary = await this.staffSummary(user);
+    return { unreadFeedbackCount: summary.newFeedback };
   }
 
   // ── HR / SUPER ADMIN ─────────────────────────────────────────────────────

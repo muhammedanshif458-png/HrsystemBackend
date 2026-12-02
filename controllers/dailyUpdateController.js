@@ -161,6 +161,10 @@ class DailyUpdateController {
   staffFeedbackSummary = handle('Daily update summary fetched successfully',
     (req) => feedbackService.staffSummary(req.user));
 
+  // GET /api/staff/daily-updates/feedback/unread-count
+  staffUnreadFeedbackCount = handle('Unread HR feedback count fetched successfully',
+    (req) => feedbackService.staffUnreadFeedbackCount(req.user));
+
   // ── Feedback: HR / Super Admin ────────────────────────────────────────────
   // GET /api/hr/daily-updates/:id/comments
   hrGetComments = handle('Comments fetched successfully',

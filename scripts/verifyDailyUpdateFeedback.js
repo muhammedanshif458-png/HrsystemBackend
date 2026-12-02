@@ -1,13 +1,13 @@
 /**
  * End-to-end check of daily-update review, HR comments, staff replies and the
- * unread feedback badge, against a fresh local MongoDB database.
+ * unread feedback badge, against a unique local MongoDB database.
  *
- * Usage (local MongoDB on 127.0.0.1:27017 required):
+ * Usage:
  *   node scripts/verifyDailyUpdateFeedback.js
- * Uses its own database "hr_management_feedback_e2e" and drops it.
+ * The dedicated database is never dropped or reset by this script.
  */
 process.env.NODE_ENV = 'test';
-const URI = process.env.E2E_MONGODB_URI || 'mongodb://127.0.0.1:27017/hr_management_feedback_e2e';
+const URI = process.env.E2E_MONGODB_URI || `mongodb://127.0.0.1:27017/hr_management_feedback_${Date.now()}_e2e`;
 const parsed = new URL(URI);
 if (!['127.0.0.1', 'localhost'].includes(parsed.hostname) || !parsed.pathname.endsWith('_e2e')) {
   throw new Error('Refusing to run: database must be local and end with "_e2e".');
@@ -27,7 +27,6 @@ const check = (name, cond, detail = '') => {
 
 (async () => {
   await mongoose.connect(URI);
-  await mongoose.connection.dropDatabase();
   await new User({ firstName: 'Hana', lastName: 'HR', email: 'hana.hr@gmail.com', password: 'HrPass2026', role: 'HR' }).save();
   await mongoose.disconnect();
 
@@ -110,6 +109,13 @@ const check = (name, cond, detail = '') => {
   r = await call('POST', `/api/staff/daily-updates/${u1}/comments`, { text: 'Okay', parentId: hrComment }, ravi);
   const reply = r.body?.data?.id;
   check('5. reply with parentId -> 201', r.code === 201 && r.body.data.parentId === hrComment && r.body.data.authorRole === 'STAFF', msg(r));
+  r = await call('POST', `/api/hr/daily-updates/${u1}/comments`, { text: 'Thanks for clarifying.', parentId: reply }, hr);
+  const hrReply = r.body?.data?.id;
+  check('HR replies to staff response and persists sender role', r.code === 201 && r.body.data.authorRole === 'HR' && r.body.data.parentId === reply, msg(r));
+  r = await call('PUT', `/api/hr/daily-updates/${u1}/comments/${hrReply}`, { text: 'Thanks for clarifying; noted.' }, hr);
+  check('HR can edit own comment', r.code === 200 && r.body.data.text === 'Thanks for clarifying; noted.' && r.body.data.isEdited, msg(r));
+  r = await call('GET', `/api/staff/daily-updates/${u1}/comments`, null, ravi);
+  check('refreshed conversation retains persisted HR comment, staff reply and HR reply', r.code === 200 && r.body.data.some((c) => c.id === hrReply && c.parentId === reply && c.text === 'Thanks for clarifying; noted.') && r.body.data.some((c) => c.id === reply && c.parentId === hrComment), msg(r));
   r = await call('POST', `/api/staff/daily-updates/${u1}/comments`, { text: 'x', parentId: '6b0000000000000000000000' }, ravi);
   check('5. reply to unknown parent -> 404', r.code === 404, msg(r));
   r = await call('POST', `/api/staff/daily-updates/${u1}/comments`, { text: 'sneaky' }, priya);
@@ -124,9 +130,11 @@ const check = (name, cond, detail = '') => {
 
   console.log('\n--- 9. Summary before seen ---');
   r = await call('GET', '/api/staff/daily-updates/feedback/summary', null, ravi);
-  check('9. summary: total 2, pending 1, reviewed 1, unread 1',
-    r.code === 200 && r.body.data.totalUpdates === 2 && r.body.data.pending === 1 && r.body.data.reviewed === 1 && r.body.data.unreadFeedback === 1,
+  check('9. summary: total 2, pending 1, reviewed 1, new feedback 2',
+    r.code === 200 && r.body.data.total === 2 && r.body.data.newFeedback === 2 && r.body.data.totalUpdates === 2 && r.body.data.pending === 1 && r.body.data.reviewed === 1 && r.body.data.unreadFeedback === 2,
     JSON.stringify(r.body?.data));
+  r = await call('GET', '/api/staff/daily-updates/feedback/unread-count', null, ravi);
+  check('dedicated unread count endpoint returns 2', r.code === 200 && r.body.data.unreadFeedbackCount === 2, msg(r));
 
   console.log('\n--- 8. Mark feedback seen ---');
   r = await call('POST', `/api/staff/daily-updates/${u1}/feedback/seen`, null, ravi);
@@ -137,6 +145,12 @@ const check = (name, cond, detail = '') => {
   await call('POST', `/api/hr/daily-updates/${u1}/comments`, { text: 'One more thing.' }, hr);
   r = await call('GET', '/api/staff/daily-updates/feedback/summary', null, ravi);
   check('9. a new HR comment after seen makes unread 1 again', r.body?.data?.unreadFeedback === 1, JSON.stringify(r.body?.data));
+  r = await call('GET', `/api/hr/daily-updates/${u1}/comments`, null, hr);
+  const removableHrComment = r.body?.data?.find((c) => c.text === 'One more thing.');
+  r = await call('DELETE', `/api/hr/daily-updates/${u1}/comments/${removableHrComment?.id}`, null, hr);
+  check('HR can delete own comment', r.code === 200 && r.body.data.deleted === true, msg(r));
+  r = await call('GET', '/api/staff/daily-updates/feedback/unread-count', null, ravi);
+  check('deleted HR feedback no longer contributes to unread count', r.code === 200 && r.body.data.unreadFeedbackCount === 0, msg(r));
 
   r = await call('DELETE', `/api/staff/daily-updates/${u1}/comments/${reply}`, null, ravi);
   check('7. delete own reply -> 200', r.code === 200, msg(r));
@@ -149,17 +163,18 @@ const check = (name, cond, detail = '') => {
   r = await call('GET', '/api/hr/daily-updates', null, hr);
   const hrRow = r.body?.data?.find((x) => x.id === u1);
   check('HR list shows commentCount and reviewStatus', hrRow?.reviewStatus === 'REVIEWED' && hrRow.commentCount === 2, JSON.stringify({ s: hrRow?.reviewStatus, c: hrRow?.commentCount }));
+  r = await call('GET', `/api/hr/daily-updates/${u1}`, null, hr);
+  check('HR can fetch a single update with feedback metadata', r.code === 200 && r.body.data.id === u1 && r.body.data.commentCount === 2, msg(r));
   r = await call('PATCH', `/api/hr/daily-updates/${u2}/review`, { status: 'REVIEWED' }, hr);
   check('HR mark reviewed without comment -> 200', r.code === 200 && r.body.data.reviewStatus === 'REVIEWED', msg(r));
   r = await call('PATCH', `/api/hr/daily-updates/${u2}/review`, { status: 'maybe' }, hr);
   check('HR invalid review status -> 422', r.code === 422, msg(r));
   r = await call('GET', `/api/hr/daily-updates/${u1}/comments`, null, hr);
-  check('HR sees full thread', r.code === 200 && r.body.data.length === 2, msg(r));
+  check('HR sees full persisted thread', r.code === 200 && r.body.data.length === 2, msg(r));
   r = await call('POST', `/api/hr/daily-updates/${u1}/comments`, { text: 'x' }, ravi);
   check('Staff cannot use HR comment endpoint -> 403', r.code === 403, msg(r));
 
   server.close();
-  await mongoose.connection.dropDatabase();
   await mongoose.disconnect();
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

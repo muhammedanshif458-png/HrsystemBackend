@@ -82,6 +82,7 @@ router.post('/daily-updates', staffOnly, dailyUpdateValidator, dailyUpdateContro
 router.get('/daily-updates', staffOnly, dailyUpdateController.getStaffDailyUpdates);
 // Static path first so 'feedback' is not taken as an :id
 router.get('/daily-updates/feedback/summary', staffOnly, dailyUpdateController.staffFeedbackSummary);
+router.get('/daily-updates/feedback/unread-count', staffOnly, dailyUpdateController.staffUnreadFeedbackCount);
 router.get('/daily-updates/:id', staffOnly, dailyUpdateIdParamValidator, dailyUpdateController.getStaffDailyUpdateById);
 router.put('/daily-updates/:id', staffOnly, dailyUpdateIdParamValidator, dailyUpdateValidator, dailyUpdateController.updateStaffDailyUpdate);
 router.get('/daily-updates/:id/comments', staffOnly, dailyUpdateIdParamValidator, dailyUpdateController.staffGetComments);

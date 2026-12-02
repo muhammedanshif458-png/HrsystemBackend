@@ -15,7 +15,8 @@ All routes need `Authorization: Bearer <accessToken>`. Responses use the usual
 | 6 | PUT | `/api/staff/daily-updates/:id/comments/:commentId` | `{ "text": "..." }` | Edit your own reply |
 | 7 | DELETE | `/api/staff/daily-updates/:id/comments/:commentId` | — | Delete your own reply |
 | 8 | POST | `/api/staff/daily-updates/:id/feedback/seen` | — | Clear the unread badge for that update |
-| 9 | GET | `/api/staff/daily-updates/feedback/summary` | — | Dashboard counters |
+| 9 | GET | `/api/staff/daily-updates/feedback/unread-count` | — | Current unread HR feedback count |
+| 10 | GET | `/api/staff/daily-updates/feedback/summary` | — | Dashboard counters |
 
 ## HR Dashboard (role HR or SUPER_ADMIN)
 
@@ -58,10 +59,14 @@ return counts only.
 ## Summary (`GET /api/staff/daily-updates/feedback/summary`)
 
 ```json
-{ "totalUpdates": 12, "pending": 3, "reviewed": 9,
-  "unreadFeedback": 2, "updatesWithUnreadFeedback": 1,
+{ "total": 12, "pending": 3, "reviewed": 9, "newFeedback": 2,
+  "totalUpdates": 12, "unreadFeedback": 2, "updatesWithUnreadFeedback": 1,
   "lastFeedbackAt": "2026-12-01T10:15:00.000Z" }
 ```
+
+`GET /api/staff/daily-updates/feedback/unread-count` returns
+`{ "unreadFeedbackCount": 2 }`. Opening feedback can clear that update's
+unread HR comments with `POST /api/staff/daily-updates/:id/feedback/seen`.
 
 ## Rules
 
