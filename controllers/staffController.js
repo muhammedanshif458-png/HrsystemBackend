@@ -43,11 +43,25 @@ class StaffController {
 
   /**
    * POST /api/staff/attendance/check-in
+   * POST /api/hr/attendance/check-in
    */
   async checkIn(req, res, next) {
     try {
-      const attendance = await staffService.checkIn(req.user, req.body.remarks);
-      return sendSuccess(res, 'Checked in successfully', attendance, 201);
+      const attendance = await staffService.checkIn(req.user, {
+        remarks: req.body?.remarks || '',
+        workMode: req.body?.workMode || req.body?.work_mode || req.body?.mode || null
+      });
+      const attJson = attendance.toJSON ? attendance.toJSON() : { ...attendance };
+      const shiftSummary = await staffService.getShiftSummaryForRecord(attendance);
+      return sendSuccess(res, 'Checked in successfully', {
+        ...attJson,
+        shiftStatus: shiftSummary.shiftStatus,
+        shiftStatusLabel: shiftSummary.shiftStatusLabel,
+        shiftWindow: shiftSummary.shiftWindow,
+        duration: shiftSummary.duration,
+        shiftSummary,
+        attendance: attJson
+      }, 201);
     } catch (err) {
       next(err);
     }
@@ -55,11 +69,38 @@ class StaffController {
 
   /**
    * POST /api/staff/attendance/check-out
+   * POST /api/hr/attendance/check-out
    */
   async checkOut(req, res, next) {
     try {
-      const attendance = await staffService.checkOut(req.user, req.body.remarks);
-      return sendSuccess(res, 'Checked out successfully', attendance);
+      const attendance = await staffService.checkOut(req.user, {
+        remarks: req.body?.remarks || '',
+        workMode: req.body?.workMode || req.body?.work_mode || req.body?.mode || null
+      });
+      const attJson = attendance.toJSON ? attendance.toJSON() : { ...attendance };
+      const shiftSummary = await staffService.getShiftSummaryForRecord(attendance);
+      return sendSuccess(res, 'Checked out successfully', {
+        ...attJson,
+        shiftStatus: shiftSummary.shiftStatus,
+        shiftStatusLabel: shiftSummary.shiftStatusLabel,
+        shiftWindow: shiftSummary.shiftWindow,
+        duration: shiftSummary.duration,
+        shiftSummary,
+        attendance: attJson
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * GET /api/staff/attendance/today
+   * GET /api/staff/attendance/shift-status
+   */
+  async getShiftStatus(req, res, next) {
+    try {
+      const status = await staffService.getTodayShiftStatus(req.user);
+      return sendSuccess(res, 'Shift status fetched successfully', status);
     } catch (err) {
       next(err);
     }
@@ -116,6 +157,23 @@ class StaffController {
     try {
       const leave = await staffService.applyLeave(req.user, req.body, req.file);
       return sendSuccess(res, 'Leave request submitted successfully', leave, 201);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * GET /api/staff/leaves/balance
+   * GET /api/staff/leave-balance
+   */
+  async getLeaveBalance(req, res, next) {
+    try {
+      const balances = await staffService.getLeaveBalances(req.user, {
+        year: req.query.year,
+        employeeId: req.query.employeeId || req.query.employee || null,
+        userId: req.query.userId || null
+      });
+      return sendSuccess(res, 'Leave balances fetched successfully', balances);
     } catch (err) {
       next(err);
     }

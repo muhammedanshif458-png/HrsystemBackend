@@ -28,6 +28,9 @@ router.use(authMiddleware);
 // Middleware for routes strictly reserved for STAFF role
 const staffOnly = roleMiddleware('STAFF');
 
+// Middleware for self-service attendance, shift & leave actions (accessible to STAFF, HR, and SUPER_ADMIN)
+const selfServiceAuth = roleMiddleware('STAFF', 'HR', 'SUPER_ADMIN');
+
 // Middleware for department chat routes (accessible to STAFF, HR, and SUPER_ADMIN)
 const departmentChatAuth = roleMiddleware('STAFF', 'HR', 'SUPER_ADMIN');
 
@@ -48,29 +51,33 @@ router.get('/documents/:docId', staffOnly, documentController.getStaffDocumentBy
 router.get('/documents/:docId/download', staffOnly, documentController.downloadDocument);
 
 // Attendance
-router.post('/attendance/check-in', staffOnly, checkInValidator, staffController.checkIn);
-router.post('/attendance/check-out', staffOnly, checkOutValidator, staffController.checkOut);
-router.post('/attendance/break-start', staffOnly, breakStartValidator, staffController.startBreak);
-router.post('/attendance/break-end', staffOnly, breakEndValidator, staffController.endBreak);
-router.post('/attendance/break/start', staffOnly, breakStartValidator, staffController.startBreak);
-router.post('/attendance/break/end', staffOnly, breakEndValidator, staffController.endBreak);
-router.post('/attendance/breaks/start', staffOnly, breakStartValidator, staffController.startBreak);
-router.post('/attendance/breaks/end', staffOnly, breakEndValidator, staffController.endBreak);
-router.post('/attendance/:attendanceId/breaks/start', staffOnly, breakStartValidator, staffController.startBreak);
-router.post('/attendance/:attendanceId/breaks/end', staffOnly, breakEndValidator, staffController.endBreak);
-router.get('/attendance', staffOnly, staffController.getAttendance);
+router.get('/attendance/today', selfServiceAuth, staffController.getShiftStatus);
+router.get('/attendance/shift-status', selfServiceAuth, staffController.getShiftStatus);
+router.post('/attendance/check-in', selfServiceAuth, checkInValidator, staffController.checkIn);
+router.post('/attendance/check-out', selfServiceAuth, checkOutValidator, staffController.checkOut);
+router.post('/attendance/break-start', selfServiceAuth, breakStartValidator, staffController.startBreak);
+router.post('/attendance/break-end', selfServiceAuth, breakEndValidator, staffController.endBreak);
+router.post('/attendance/break/start', selfServiceAuth, breakStartValidator, staffController.startBreak);
+router.post('/attendance/break/end', selfServiceAuth, breakEndValidator, staffController.endBreak);
+router.post('/attendance/breaks/start', selfServiceAuth, breakStartValidator, staffController.startBreak);
+router.post('/attendance/breaks/end', selfServiceAuth, breakEndValidator, staffController.endBreak);
+router.post('/attendance/:attendanceId/breaks/start', selfServiceAuth, breakStartValidator, staffController.startBreak);
+router.post('/attendance/:attendanceId/breaks/end', selfServiceAuth, breakEndValidator, staffController.endBreak);
+router.get('/attendance', selfServiceAuth, staffController.getAttendance);
 // Clear attendance history from staff's own view (non-destructive cutoff)
 router.delete('/attendance/history', staffOnly, staffController.clearAttendanceHistory);
 router.post('/attendance/clear-history', staffOnly, staffController.clearAttendanceHistory);
 router.post('/attendance/history/clear', staffOnly, staffController.clearAttendanceHistory);
 // Detail view for a single attendance record (own only)
-router.get('/attendance/:attendanceId', staffOnly, attendanceIdParamValidator, staffController.getAttendanceById);
+router.get('/attendance/:attendanceId', selfServiceAuth, attendanceIdParamValidator, staffController.getAttendanceById);
 
 // Leaves
-router.post('/leaves', staffOnly, leaveAttachmentUpload, applyLeaveValidator, staffController.applyLeave);
-router.get('/leaves', staffOnly, staffController.getLeaves);
-router.get('/leaves/:id', staffOnly, leaveIdParamValidator, staffController.getLeaveById);
-router.delete('/leaves/:id', staffOnly, leaveIdParamValidator, staffController.cancelLeave);
+router.get('/leaves/balance', selfServiceAuth, staffController.getLeaveBalance);
+router.get('/leave-balance', selfServiceAuth, staffController.getLeaveBalance);
+router.post('/leaves', selfServiceAuth, leaveAttachmentUpload, applyLeaveValidator, staffController.applyLeave);
+router.get('/leaves', selfServiceAuth, staffController.getLeaves);
+router.get('/leaves/:id', selfServiceAuth, leaveIdParamValidator, staffController.getLeaveById);
+router.delete('/leaves/:id', selfServiceAuth, leaveIdParamValidator, staffController.cancelLeave);
 
 // Tasks (Staff view and manage own tasks)
 router.get('/tasks', staffOnly, taskController.getStaffTasks);

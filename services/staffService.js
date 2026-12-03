@@ -23,11 +23,50 @@ const getEndOfDay = (date = new Date()) => {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 23, 59, 59, 999));
 };
 
+const normalizeAttendanceWorkMode = (rawWorkMode, fallback = null) => {
+  if (!rawWorkMode || typeof rawWorkMode !== 'string') return fallback;
+  const trimmed = rawWorkMode.trim();
+  if (!trimmed) return fallback;
+  return trimmed;
+};
+
+const formatDurationMinutes = (totalMinutes = 0) => {
+  const m = Math.max(0, Math.round(Number(totalMinutes) || 0));
+  const hours = Math.floor(m / 60);
+  const rem = m % 60;
+  if (hours > 0 && rem > 0) return `${hours}h ${rem}m`;
+  if (hours > 0) return `${hours}h`;
+  return `${rem}m`;
+};
+
+const getLeaveQuotaBucket = (leaveType) => {
+  const norm = normalizeLeaveType(leaveType);
+  if (norm === 'SICK' || norm === 'MEDICAL') return 'SICK';
+  if (norm === 'CASUAL') return 'CASUAL';
+  if (norm === 'ANNUAL' || norm === 'EARNED') return 'ANNUAL';
+  if (norm === 'UNPAID') return 'UNPAID';
+  return 'OTHER';
+};
+
 class StaffService {
   /**
    * Helper to ensure employee profile exists for user
    */
   async getEmployeeOrThrow(user) {
+    const employee = await this.getEmployeeForSelfAction(user, { autoCreate: false });
+    if (!employee) {
+      throw new AppError('No employee profile associated with this account. Please contact HR.', 404);
+    }
+    return employee;
+  }
+
+  /**
+   * Resolves an Employee profile for the authenticated user.
+   * For HR / SUPER_ADMIN users performing dashboard self-actions without a pre-existing
+   * Employee document, read operations safely return null when autoCreate is false, while
+   * write operations (check-in, leave apply) provision a linked Employee record.
+   */
+  async getEmployeeForSelfAction(user, { autoCreate = false } = {}) {
     let employee = await Employee.findOne({ user: user._id });
     if (!employee && user.email) {
       employee = await Employee.findOne({ email: user.email.toLowerCase().trim() });
@@ -37,9 +76,176 @@ class StaffService {
       }
     }
     if (!employee) {
+      if (['HR', 'SUPER_ADMIN'].includes(user.role)) {
+        if (!autoCreate) {
+          return null;
+        }
+        const prefix = user.role === 'SUPER_ADMIN' ? 'SA' : 'HR';
+        const existingWithPrefix = await Employee.find({ employeeId: new RegExp(`^${prefix}\\d+$`, 'i') })
+          .select('employeeId')
+          .lean();
+        let nextNum = 1;
+        for (const row of existingWithPrefix) {
+          const parsed = Number.parseInt(String(row.employeeId).slice(prefix.length), 10);
+          if (Number.isFinite(parsed) && parsed >= nextNum) {
+            nextNum = parsed + 1;
+          }
+        }
+        const generatedId = `${prefix}${String(nextNum).padStart(4, '0')}`;
+        employee = await Employee.create({
+          employeeId: generatedId,
+          user: user._id,
+          firstName: (user.firstName || (user.role === 'SUPER_ADMIN' ? 'Super' : 'HR')).trim(),
+          lastName: (user.lastName || 'Admin').trim(),
+          email: (user.email || `${generatedId.toLowerCase()}@hrmanagement.com`).toLowerCase().trim(),
+          phone: user.phone || '',
+          department: user.role === 'SUPER_ADMIN' ? 'Management' : 'Human Resources',
+          designation: user.role === 'SUPER_ADMIN' ? 'Super Administrator' : 'HR Manager',
+          employmentType: 'FULL_TIME',
+          workMode: 'In-Office',
+          status: 'ACTIVE'
+        });
+        return employee;
+      }
       throw new AppError('No employee profile associated with this account. Please contact HR.', 404);
     }
     return employee;
+  }
+
+  /**
+   * Builds normalized shift & attendance status summary for a given attendance record and schedule.
+   */
+  buildShiftSummary(attendance = null, schedule = null, employee = null) {
+    const scheduledCheckIn =
+      attendance?.scheduledCheckIn ||
+      attendance?.scheduleSnapshot?.scheduledCheckIn ||
+      schedule?.checkInTime ||
+      '09:00';
+    const scheduledCheckOut =
+      attendance?.scheduledCheckOut ||
+      attendance?.scheduleSnapshot?.scheduledCheckOut ||
+      schedule?.checkOutTime ||
+      '18:00';
+    const shiftWindow = `${scheduledCheckIn} - ${scheduledCheckOut}`;
+
+    const hasCheckIn = Boolean(attendance && attendance.checkIn);
+    const hasCheckOut = Boolean(attendance && attendance.checkOut);
+    const hasActiveBreak = Boolean(hasCheckIn && !hasCheckOut && attendance?.activeBreak?.breakType);
+
+    let shiftStatus = 'NOT_CHECKED_IN';
+    let shiftStatusLabel = 'Not Checked In';
+    if (hasCheckOut) {
+      shiftStatus = 'CHECKED_OUT';
+      shiftStatusLabel = 'Checked Out';
+    } else if (hasActiveBreak) {
+      shiftStatus = 'ON_BREAK';
+      shiftStatusLabel = 'On Break';
+    } else if (hasCheckIn) {
+      shiftStatus = 'CHECKED_IN';
+      shiftStatusLabel = 'Checked In';
+    }
+
+    const totalBreakMinutes = Number(attendance?.totalBreakMinutes) || 0;
+    let durationMinutes = 0;
+    let workingHours = Number(attendance?.workingHours) || 0;
+
+    if (hasCheckIn) {
+      const checkInMs = new Date(attendance.checkIn).getTime();
+      if (hasCheckOut) {
+        if (workingHours > 0) {
+          durationMinutes = Math.round(workingHours * 60);
+        } else {
+          const checkOutMs = new Date(attendance.checkOut).getTime();
+          const netMs = Math.max(0, checkOutMs - checkInMs - totalBreakMinutes * 60000);
+          durationMinutes = Math.round(netMs / 60000);
+          workingHours = Math.round((netMs / 3600000) * 100) / 100;
+        }
+      } else {
+        const activeBreakMs = hasActiveBreak && attendance.activeBreak?.startTime
+          ? Math.max(0, Date.now() - new Date(attendance.activeBreak.startTime).getTime())
+          : 0;
+        const netMs = Math.max(0, Date.now() - checkInMs - totalBreakMinutes * 60000 - activeBreakMs);
+        durationMinutes = Math.round(netMs / 60000);
+        workingHours = Math.round((netMs / 3600000) * 100) / 100;
+      }
+    }
+
+    return {
+      attendanceId: attendance?._id ? String(attendance._id) : null,
+      employeeId: employee?.employeeId || null,
+      department: employee?.department || attendance?.scheduleSnapshot?.department || null,
+      shiftWindow,
+      scheduledCheckIn,
+      scheduledCheckOut,
+      shiftStatus,
+      shiftStatusLabel,
+      checkedIn: hasCheckIn,
+      checkedOut: hasCheckOut,
+      onBreak: hasActiveBreak,
+      checkInTime: hasCheckIn ? new Date(attendance.checkIn).toISOString() : null,
+      checkOutTime: hasCheckOut ? new Date(attendance.checkOut).toISOString() : null,
+      workMode: attendance?.workMode || employee?.workMode || null,
+      duration: formatDurationMinutes(durationMinutes),
+      durationMinutes,
+      workingHours,
+      totalBreakMinutes,
+      activeBreak: attendance?.activeBreak || null,
+      breaksCount: Array.isArray(attendance?.breaks) ? attendance.breaks.length : 0,
+      isLate: Boolean(attendance?.isLate || attendance?.late),
+      minutesLate: Number(attendance?.minutesLate) || 0
+    };
+  }
+
+  async getShiftSummaryForRecord(attendance = null, employee = null) {
+    const schedule = employee?.department
+      ? await getScheduleForDepartment(employee.department, attendance?.date || new Date())
+      : null;
+    return this.buildShiftSummary(attendance, schedule, employee);
+  }
+
+  /**
+   * Returns current day's attendance + shift status summary for the authenticated user.
+   */
+  async getTodayShiftStatus(user) {
+    const employee = await this.getEmployeeForSelfAction(user, { autoCreate: false });
+    const today = new Date();
+    const schedule = employee?.department ? await getScheduleForDepartment(employee.department, today) : null;
+
+    if (!employee) {
+      const shiftSummary = this.buildShiftSummary(null, schedule, null);
+      return {
+        ...shiftSummary,
+        shiftSummary,
+        attendance: null
+      };
+    }
+
+    const tz = schedule ? (schedule.timeZone || schedule.timezone || 'Asia/Kolkata') : 'Asia/Kolkata';
+    const todayMidnight = getUtcDateForKey(getDateKey(today, tz));
+    const todayEnd = new Date(todayMidnight.getTime() + 24 * 60 * 60 * 1000 - 1);
+
+    let todayAttendance = await Attendance.findOne({
+      employee: employee._id,
+      date: { $gte: todayMidnight, $lte: todayEnd }
+    }).lean();
+
+    if (!todayAttendance && !schedule) {
+      const utcMidnight = getMidnightToday(today);
+      const utcEnd = new Date(utcMidnight.getTime() + 24 * 60 * 60 * 1000 - 1);
+      todayAttendance = await Attendance.findOne({
+        employee: employee._id,
+        date: { $gte: utcMidnight, $lte: utcEnd }
+      }).lean();
+    }
+
+    const formattedAttendance = todayAttendance ? await this._formatAttendanceRecord(todayAttendance, employee) : null;
+    const shiftSummary = this.buildShiftSummary(todayAttendance, schedule, employee);
+
+    return {
+      ...shiftSummary,
+      shiftSummary,
+      attendance: formattedAttendance
+    };
   }
 
   /**
@@ -167,8 +373,20 @@ class StaffService {
   /**
    * Attendance check-in
    */
-  async checkIn(user, remarks = '', checkIn = new Date()) {
-    const employee = await this.getEmployeeOrThrow(user);
+  async checkIn(user, remarksOrOptions = '', checkIn = new Date()) {
+    let remarks = '';
+    let requestedWorkMode = null;
+    if (remarksOrOptions && typeof remarksOrOptions === 'object' && !(remarksOrOptions instanceof Date)) {
+      remarks = remarksOrOptions.remarks || '';
+      requestedWorkMode = remarksOrOptions.workMode || remarksOrOptions.work_mode || remarksOrOptions.mode || null;
+      if (remarksOrOptions.checkIn) {
+        checkIn = remarksOrOptions.checkIn;
+      }
+    } else if (typeof remarksOrOptions === 'string') {
+      remarks = remarksOrOptions;
+    }
+
+    const employee = await this.getEmployeeForSelfAction(user, { autoCreate: true });
 
     if (employee.status !== 'ACTIVE') {
       throw new AppError(`Cannot check in. Employee status is currently: ${employee.status}`, 400);
@@ -198,12 +416,13 @@ class StaffService {
     const minutesLate = Number(classification.minutesLate) || 0;
     const scheduleStatus = classification.scheduleConfigured ? 'CONFIGURED' : 'UNCONFIGURED';
     const scheduleSnapshot = classification.scheduleSnapshot || null;
+    const workMode = normalizeAttendanceWorkMode(requestedWorkMode, employee.workMode || null);
 
     const attendance = new Attendance({
       employee: employee._id,
       date,
       checkIn,
-      workMode: employee.workMode || null,
+      workMode,
       status: 'PRESENT',
       ...classification,
       late: isLate,
@@ -221,8 +440,20 @@ class StaffService {
   /**
    * Attendance check-out
    */
-  async checkOut(user, remarks = '') {
-    const employee = await this.getEmployeeOrThrow(user);
+  async checkOut(user, remarksOrOptions = '') {
+    let remarks = '';
+    let requestedWorkMode = null;
+    if (remarksOrOptions && typeof remarksOrOptions === 'object') {
+      remarks = remarksOrOptions.remarks || '';
+      requestedWorkMode = remarksOrOptions.workMode || remarksOrOptions.work_mode || remarksOrOptions.mode || null;
+    } else if (typeof remarksOrOptions === 'string') {
+      remarks = remarksOrOptions;
+    }
+
+    const employee = await this.getEmployeeForSelfAction(user, { autoCreate: false });
+    if (!employee) {
+      throw new AppError('Cannot check out before checking in for today', 400);
+    }
     const today = new Date();
     const schedule = await getScheduleForDepartment(employee.department, today);
     const tz = schedule ? (schedule.timeZone || schedule.timezone || 'Asia/Kolkata') : null;
@@ -244,6 +475,10 @@ class StaffService {
 
     const checkOutTime = new Date();
     attendance.checkOut = checkOutTime;
+
+    if (requestedWorkMode && !attendance.workMode) {
+      attendance.workMode = normalizeAttendanceWorkMode(requestedWorkMode, attendance.workMode);
+    }
 
     // If a break is still active at check-out, automatically close it
     if (attendance.activeBreak) {
@@ -286,7 +521,10 @@ class StaffService {
    * Start a staff break (tea_break_1, lunch, tea_break_2 / Tea Break 1, Lunch Break, Tea Break 2)
    */
   async startBreak(user, body = {}) {
-    const employee = await this.getEmployeeOrThrow(user);
+    const employee = await this.getEmployeeForSelfAction(user, { autoCreate: false });
+    if (!employee) {
+      throw new AppError('Cannot start break before checking in for today', 400);
+    }
 
     if (employee.status !== 'ACTIVE') {
       throw new AppError(`Cannot start break. Employee status is currently: ${employee.status}`, 400);
@@ -374,6 +612,7 @@ class StaffService {
     await attendance.save();
 
     const attendanceJson = attendance.toJSON ? attendance.toJSON() : attendance.toObject();
+    const shiftSummary = await this.getShiftSummaryForRecord(attendance, employee);
     return {
       ...attendanceJson,
       breakId: addedBreak._id.toString(),
@@ -385,6 +624,11 @@ class StaffService {
       endTime: null,
       durationMinutes: 0,
       durationSeconds: 0,
+      shiftStatus: shiftSummary.shiftStatus,
+      shiftStatusLabel: shiftSummary.shiftStatusLabel,
+      shiftWindow: shiftSummary.shiftWindow,
+      duration: shiftSummary.duration,
+      shiftSummary,
       attendance: attendanceJson
     };
   }
@@ -393,7 +637,10 @@ class StaffService {
    * End the active staff break
    */
   async endBreak(user, body = {}) {
-    const employee = await this.getEmployeeOrThrow(user);
+    const employee = await this.getEmployeeForSelfAction(user, { autoCreate: false });
+    if (!employee) {
+      throw new AppError('Cannot end break before checking in for today', 400);
+    }
 
     let attendance;
     if (body.attendanceId) {
@@ -478,6 +725,7 @@ class StaffService {
     await attendance.save();
 
     const attendanceJson = attendance.toJSON ? attendance.toJSON() : attendance.toObject();
+    const shiftSummary = await this.getShiftSummaryForRecord(attendance, employee);
     return {
       ...attendanceJson,
       breakId: targetBreak._id.toString(),
@@ -490,6 +738,11 @@ class StaffService {
       durationMinutes: targetBreak.durationMinutes,
       durationSeconds,
       totalBreakMinutes: attendance.totalBreakMinutes,
+      shiftStatus: shiftSummary.shiftStatus,
+      shiftStatusLabel: shiftSummary.shiftStatusLabel,
+      shiftWindow: shiftSummary.shiftWindow,
+      duration: shiftSummary.duration,
+      shiftSummary,
       attendance: attendanceJson
     };
   }
@@ -639,10 +892,17 @@ class StaffService {
    * View own attendance history
    */
   async getAttendanceHistory(user, { page = 1, limit = 20, startDate, endDate }) {
-    const employee = await this.getEmployeeOrThrow(user);
-
     page = Math.max(1, parseInt(page, 10));
     limit = Math.max(1, Math.min(100, parseInt(limit, 10)));
+
+    const employee = await this.getEmployeeForSelfAction(user, { autoCreate: false });
+    if (!employee) {
+      return {
+        attendance: [],
+        pagination: { page, limit, total: 0, totalPages: 1 }
+      };
+    }
+
     const skip = (page - 1) * limit;
 
     const filter = { employee: employee._id };
@@ -686,6 +946,235 @@ class StaffService {
   }
 
   /**
+   * Calculate annual leave balances per leave type for the authenticated user
+   * (or specified employeeId/userId when requested by HR/SUPER_ADMIN).
+   * Accounts for APPROVED leaves (respecting FULL_DAY working days & HALF_DAY = 0.5)
+   * and PayrollConflict resolutions (conflicts resolved as PRESENT do not deduct leave balance).
+   */
+  async getLeaveBalances(user, { year = null, employeeId = null, userId = null, employeeDoc = null } = {}) {
+    const PayrollConflict = require('../models/PayrollConflict');
+    const isAdmin = ['HR', 'SUPER_ADMIN'].includes(user?.role);
+
+    let employee = employeeDoc || null;
+    if (!employee) {
+      if (employeeId || userId) {
+        if (employeeId) {
+          const idTrim = String(employeeId).trim();
+          if (mongoose.Types.ObjectId.isValid(idTrim)) {
+            employee = await Employee.findOne({ $or: [{ _id: idTrim }, { user: idTrim }, { employeeId: idTrim.toUpperCase() }] });
+          } else {
+            employee = await Employee.findOne({ employeeId: idTrim.toUpperCase() });
+          }
+        } else if (userId) {
+          if (!mongoose.Types.ObjectId.isValid(userId)) {
+            throw new AppError('Invalid user ID format', 400);
+          }
+          employee = await Employee.findOne({ user: userId });
+        }
+
+        if (!isAdmin) {
+          const ownEmployee = await this.getEmployeeForSelfAction(user, { autoCreate: false });
+          const isOwn =
+            (employee && ownEmployee && String(employee._id) === String(ownEmployee._id)) ||
+            (userId && String(userId) === String(user._id));
+          if (!isOwn) {
+            throw new AppError('Forbidden: You can only view your own leave balance.', 403);
+          }
+        }
+
+        if (!employee && !userId) {
+          throw new AppError('Employee not found', 404);
+        }
+      } else {
+        employee = await this.getEmployeeForSelfAction(user, { autoCreate: false });
+      }
+    }
+
+    const currentYear = Number(getDateKey(new Date(), 'Asia/Kolkata').slice(0, 4));
+    const parsedYear = year != null ? Number.parseInt(year, 10) : currentYear;
+    const targetYear = Number.isFinite(parsedYear) && parsedYear >= 2000 && parsedYear <= 2100 ? parsedYear : currentYear;
+
+    const sickQuota = Number.isFinite(Number(process.env.ANNUAL_SICK_LEAVE_QUOTA))
+      ? Math.max(0, Number(process.env.ANNUAL_SICK_LEAVE_QUOTA))
+      : 12;
+    const casualQuota = Number.isFinite(Number(process.env.ANNUAL_CASUAL_LEAVE_QUOTA))
+      ? Math.max(0, Number(process.env.ANNUAL_CASUAL_LEAVE_QUOTA))
+      : (employee?.paidLeaveAllowance != null ? Math.max(0, Number(employee.paidLeaveAllowance) * 12) : 12);
+    const annualQuota = Number.isFinite(Number(process.env.ANNUAL_EARNED_LEAVE_QUOTA))
+      ? Math.max(0, Number(process.env.ANNUAL_EARNED_LEAVE_QUOTA))
+      : 12;
+
+    const buckets = {
+      SICK: { key: 'SICK', leaveType: 'SICK', label: 'Sick Leave', annualQuota: sickQuota, used: 0, pending: 0 },
+      CASUAL: { key: 'CASUAL', leaveType: 'CASUAL', label: 'Paid / Casual Leave', annualQuota: casualQuota, used: 0, pending: 0 },
+      ANNUAL: { key: 'ANNUAL', leaveType: 'ANNUAL', label: 'Earned / Annual Leave', annualQuota: annualQuota, used: 0, pending: 0 },
+      UNPAID: { key: 'UNPAID', leaveType: 'UNPAID', label: 'Unpaid Leave', annualQuota: null, used: 0, pending: 0 },
+      OTHER: { key: 'OTHER', leaveType: 'OTHER', label: 'Other Leave', annualQuota: null, used: 0, pending: 0 }
+    };
+
+    let conflictAdjustedDays = 0;
+
+    if (employee) {
+      const yearStart = new Date(Date.UTC(targetYear, 0, 1, 0, 0, 0, 0));
+      const yearEnd = new Date(Date.UTC(targetYear, 11, 31, 23, 59, 59, 999));
+      const yearStartKey = `${targetYear}-01-01`;
+      const yearEndKey = `${targetYear}-12-31`;
+
+      const [leaves, presentConflicts] = await Promise.all([
+        Leave.find({
+          employee: employee._id,
+          status: { $in: ['APPROVED', 'PENDING'] },
+          startDate: { $lte: yearEnd },
+          endDate: { $gte: yearStart }
+        }).lean(),
+        PayrollConflict.find({
+          employee: employee._id,
+          year: targetYear,
+          status: 'RESOLVED',
+          'resolution.decision': 'PRESENT'
+        }).lean()
+      ]);
+
+      const consumedConflictKeys = new Set();
+
+      for (const leave of leaves) {
+        const bucketKey = getLeaveQuotaBucket(leave.leaveType);
+        const bucket = buckets[bucketKey] || buckets.OTHER;
+
+        const isHalfDay = leave.durationType === 'HALF_DAY' || Number(leave.totalDays ?? leave.duration) === 0.5;
+        const unitWeight = isHalfDay ? 0.5 : 1;
+
+        const leaveStartStr = new Date(leave.startDate).toISOString().slice(0, 10);
+        const leaveEndStr = new Date(leave.endDate).toISOString().slice(0, 10);
+
+        let daysInYear;
+        if (leaveStartStr >= yearStartKey && leaveEndStr <= yearEndKey) {
+          daysInYear = isHalfDay ? 0.5 : Math.max(0.5, Number(leave.totalDays ?? leave.duration) || 1);
+        } else {
+          // Cross-year leave: count working days overlapping targetYear
+          const DepartmentSchedule = require('../models/DepartmentSchedule');
+          const schedule = DepartmentSchedule.getEffectiveSchedule
+            ? await DepartmentSchedule.getEffectiveSchedule(employee.department, yearStart)
+            : null;
+          const workingDaysOfWeek = DepartmentSchedule.getWorkingDaysForSchedule
+            ? DepartmentSchedule.getWorkingDaysForSchedule(schedule, employee.department)
+            : [1, 2, 3, 4, 5, 6];
+          const holidaysList = (DepartmentSchedule.getHolidaysForSchedule
+            ? DepartmentSchedule.getHolidaysForSchedule(schedule)
+            : []).map(h => String(h).slice(0, 10));
+
+          const rangeStart = new Date(Math.max(new Date(leave.startDate).getTime(), yearStart.getTime()));
+          const rangeEnd = new Date(Math.min(new Date(leave.endDate).getTime(), yearEnd.getTime()));
+          let count = 0;
+          const curr = new Date(Date.UTC(rangeStart.getUTCFullYear(), rangeStart.getUTCMonth(), rangeStart.getUTCDate()));
+          const endUtc = new Date(Date.UTC(rangeEnd.getUTCFullYear(), rangeEnd.getUTCMonth(), rangeEnd.getUTCDate()));
+          while (curr <= endUtc) {
+            const dKey = curr.toISOString().slice(0, 10);
+            if (workingDaysOfWeek.includes(curr.getUTCDay()) && !holidaysList.includes(dKey)) {
+              count += 1;
+            }
+            curr.setUTCDate(curr.getUTCDate() + 1);
+          }
+          daysInYear = count;
+        }
+
+        if (leave.status === 'PENDING') {
+          bucket.pending = Math.round((bucket.pending + daysInYear) * 100) / 100;
+          continue;
+        }
+
+        // APPROVED leave: exclude conflict dates resolved as PRESENT (consistent with payroll reconciliation)
+        let deduction = 0;
+        for (const conflict of presentConflicts) {
+          const cKey = conflict.dateKey;
+          if (!cKey || cKey < yearStartKey || cKey > yearEndKey) continue;
+          const idMatched = conflict.leave && String(conflict.leave) === String(leave._id);
+          const dateMatched = cKey >= leaveStartStr && cKey <= leaveEndStr;
+          if ((idMatched || dateMatched) && !consumedConflictKeys.has(`${leave._id}:${cKey}`)) {
+            consumedConflictKeys.add(`${leave._id}:${cKey}`);
+            deduction += unitWeight;
+          }
+        }
+
+        const effectiveUsed = Math.max(0, daysInYear - deduction);
+        const adjusted = Math.max(0, daysInYear - effectiveUsed);
+        conflictAdjustedDays = Math.round((conflictAdjustedDays + adjusted) * 100) / 100;
+        bucket.used = Math.round((bucket.used + effectiveUsed) * 100) / 100;
+      }
+    }
+
+    const formatEntry = (b) => {
+      const available = b.annualQuota != null ? Math.max(0, Math.round((b.annualQuota - b.used) * 100) / 100) : null;
+      return {
+        key: b.key,
+        leaveType: b.leaveType,
+        label: b.label,
+        annualQuota: b.annualQuota,
+        quota: b.annualQuota,
+        used: b.used,
+        usedDays: b.used,
+        pending: b.pending,
+        pendingDays: b.pending,
+        available,
+        availableBalance: available,
+        remaining: available
+      };
+    };
+
+    const sickEntry = formatEntry(buckets.SICK);
+    const casualEntry = formatEntry(buckets.CASUAL);
+    const annualEntry = formatEntry(buckets.ANNUAL);
+    const unpaidEntry = formatEntry(buckets.UNPAID);
+    const otherEntry = formatEntry(buckets.OTHER);
+
+    const leaveTypes = [sickEntry, casualEntry, annualEntry];
+    if (unpaidEntry.used > 0 || unpaidEntry.pending > 0) leaveTypes.push(unpaidEntry);
+    if (otherEntry.used > 0 || otherEntry.pending > 0) leaveTypes.push(otherEntry);
+
+    const balances = {
+      SICK: sickEntry,
+      CASUAL: casualEntry,
+      ANNUAL: annualEntry,
+      UNPAID: unpaidEntry
+    };
+    if (otherEntry.used > 0 || otherEntry.pending > 0) {
+      balances.OTHER = otherEntry;
+    }
+
+    const quotaBacked = [sickEntry, casualEntry, annualEntry];
+    const totalQuota = quotaBacked.reduce((sum, item) => sum + (item.annualQuota || 0), 0);
+    const totalUsed = Math.round(quotaBacked.reduce((sum, item) => sum + item.used, 0) * 100) / 100;
+    const totalPending = Math.round(Object.values(balances).reduce((sum, item) => sum + item.pending, 0) * 100) / 100;
+    const totalAvailable = Math.round(quotaBacked.reduce((sum, item) => sum + (item.available || 0), 0) * 100) / 100;
+
+    return {
+      year: targetYear,
+      employee: employee
+        ? {
+            id: employee._id.toString(),
+            employeeId: employee.employeeId,
+            name: `${employee.firstName || ''} ${employee.lastName || ''}`.trim(),
+            department: employee.department
+          }
+        : {
+            id: null,
+            employeeId: null,
+            name: `${user?.firstName || ''} ${user?.lastName || ''}`.trim(),
+            department: user?.role === 'SUPER_ADMIN' ? 'Management' : 'Human Resources'
+          },
+      leaveTypes,
+      balances,
+      summary: {
+        totalQuota,
+        totalUsed,
+        totalPending,
+        totalAvailable,
+        conflictAdjustedDays
+      }
+    };
+  }
+
+  /**
    * Apply for leave
    */
   async applyLeave(user, body, file = null) {
@@ -699,9 +1188,24 @@ class StaffService {
       documentId,
       documentUrl,
       documentName,
-      documentTitle
+      documentTitle,
+      employeeId: requestedEmployeeId
     } = body;
-    const employee = await this.getEmployeeOrThrow(user);
+
+    let employee;
+    if (requestedEmployeeId && ['HR', 'SUPER_ADMIN'].includes(user.role)) {
+      const idTrim = String(requestedEmployeeId).trim();
+      if (mongoose.Types.ObjectId.isValid(idTrim)) {
+        employee = await Employee.findOne({ $or: [{ _id: idTrim }, { employeeId: idTrim.toUpperCase() }] });
+      } else {
+        employee = await Employee.findOne({ employeeId: idTrim.toUpperCase() });
+      }
+      if (!employee) {
+        throw new AppError('Specified employee not found', 404);
+      }
+    } else {
+      employee = await this.getEmployeeForSelfAction(user, { autoCreate: true });
+    }
 
     const start = new Date(startDate);
     const end = new Date(endDate);
@@ -941,17 +1445,35 @@ class StaffService {
       });
     } catch (_) {}
 
-    return enrichLeaveResponse(leave, 'staff', employee);
+    const rolePrefix = ['HR', 'SUPER_ADMIN'].includes(user?.role) ? 'hr' : 'staff';
+    const enrichedLeave = enrichLeaveResponse(leave, rolePrefix, employee);
+    const leaveBalances = await this.getLeaveBalances(user, {
+      year: start.getUTCFullYear(),
+      employeeDoc: employee
+    });
+
+    return {
+      ...enrichedLeave,
+      leaveBalances,
+      balances: leaveBalances.balances
+    };
   }
 
   /**
    * View own leave requests
    */
   async getLeaves(user, { page = 1, limit = 20, status, leaveType } = {}) {
-    const employee = await this.getEmployeeOrThrow(user);
-
     page = Math.max(1, parseInt(page, 10));
     limit = Math.max(1, Math.min(100, parseInt(limit, 10)));
+
+    const employee = await this.getEmployeeForSelfAction(user, { autoCreate: false });
+    if (!employee) {
+      return {
+        leaves: [],
+        pagination: { page, limit, total: 0, totalPages: 1 }
+      };
+    }
+
     const skip = (page - 1) * limit;
 
     const filter = { employee: employee._id };
@@ -986,10 +1508,13 @@ class StaffService {
    * View single leave request (restricted to own)
    */
   async getLeaveById(user, leaveId) {
-    const employee = await this.getEmployeeOrThrow(user);
-
     if (!mongoose.Types.ObjectId.isValid(leaveId)) {
       throw new AppError('Invalid leave ID', 400);
+    }
+
+    const employee = await this.getEmployeeForSelfAction(user, { autoCreate: false });
+    if (!employee) {
+      throw new AppError('Leave request not found or access unauthorized', 404);
     }
 
     const leave = await Leave.findOne({
@@ -1010,10 +1535,13 @@ class StaffService {
    * Cancel pending leave request
    */
   async cancelLeave(user, leaveId) {
-    const employee = await this.getEmployeeOrThrow(user);
-
     if (!mongoose.Types.ObjectId.isValid(leaveId)) {
       throw new AppError('Invalid leave ID', 400);
+    }
+
+    const employee = await this.getEmployeeForSelfAction(user, { autoCreate: false });
+    if (!employee) {
+      throw new AppError('Leave request not found or access unauthorized', 404);
     }
 
     const leave = await Leave.findOne({

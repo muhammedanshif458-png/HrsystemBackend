@@ -1,4 +1,6 @@
 const hrService = require('../services/hrService');
+const staffService = require('../services/staffService');
+const staffController = require('./staffController');
 const { sendSuccess } = require('../utils/response');
 
 /**
@@ -19,7 +21,7 @@ class HRController {
    */
   async getDashboard(req, res, next) {
     try {
-      const stats = await hrService.getDashboardStats(req.query.date);
+      const stats = await hrService.getDashboardStats(req.query.date, req.user);
       return sendSuccess(res, 'HR dashboard statistics fetched successfully', stats);
     } catch (err) {
       next(err);
@@ -467,6 +469,59 @@ class HRController {
           checkedOutCount: result.count
         }
       });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * HR Dashboard Self Attendance & Shift Actions
+   */
+  async getMyShiftStatus(req, res, next) {
+    return staffController.getShiftStatus(req, res, next);
+  }
+
+  async checkIn(req, res, next) {
+    return staffController.checkIn(req, res, next);
+  }
+
+  async checkOut(req, res, next) {
+    return staffController.checkOut(req, res, next);
+  }
+
+  async startBreak(req, res, next) {
+    return staffController.startBreak(req, res, next);
+  }
+
+  async endBreak(req, res, next) {
+    return staffController.endBreak(req, res, next);
+  }
+
+  /**
+   * GET /api/hr/leaves/balance
+   * GET /api/hr/leave-balance
+   * GET /api/hr/employees/:id/leave-balance
+   */
+  async getLeaveBalance(req, res, next) {
+    try {
+      const balances = await staffService.getLeaveBalances(req.user, {
+        year: req.query.year,
+        employeeId: req.params.id || req.query.employeeId || req.query.employee || null,
+        userId: req.query.userId || null
+      });
+      return sendSuccess(res, 'Leave balances fetched successfully', balances);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * POST /api/hr/leaves
+   */
+  async applyLeave(req, res, next) {
+    try {
+      const leave = await staffService.applyLeave(req.user, req.body, req.file);
+      return sendSuccess(res, 'Leave request submitted successfully', leave, 201);
     } catch (err) {
       next(err);
     }

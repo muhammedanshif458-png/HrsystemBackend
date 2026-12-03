@@ -93,7 +93,7 @@ class HRService {
   /**
    * Get HR Dashboard statistics
    */
-  async getDashboardStats(dateKey = null) {
+  async getDashboardStats(dateKey = null, currentUser = null) {
     const { startOfDay, endOfDay } = getDayBounds(dateKey);
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     const [
@@ -178,6 +178,28 @@ class HRService {
     });
     const eligibleEmployees = Math.max(0, activeEmployees - approvedLeaveEmployeeIds.size);
     const notCheckedIn = Math.max(0, activeIds.size - coveredEmployeeIds.size);
+
+    let shiftFields = {};
+    if (currentUser && currentUser._id) {
+      try {
+        const staffService = require('./staffService');
+        const shiftData = await staffService.getTodayShiftStatus(currentUser);
+        shiftFields = {
+          myShift: shiftData.shiftSummary,
+          shiftSummary: shiftData.shiftSummary,
+          shiftWindow: shiftData.shiftWindow,
+          shiftStatus: shiftData.shiftStatus,
+          shiftStatusLabel: shiftData.shiftStatusLabel,
+          checkInTime: shiftData.checkInTime,
+          checkOutTime: shiftData.checkOutTime,
+          workMode: shiftData.workMode,
+          duration: shiftData.duration
+        };
+      } catch (_) {
+        // Non-fatal: dashboard aggregate stats must never fail due to personal shift summary lookup
+      }
+    }
+
     return {
       totalEmployees,
       totalStaff: totalEmployees,
@@ -204,7 +226,8 @@ class HRService {
       todayLate: metrics.lateArrivals,
       lateCheckIns: metrics.lateArrivals || 0,
       pendingLeaves,
-      approvedLeaves
+      approvedLeaves,
+      ...shiftFields
     };
   }
 

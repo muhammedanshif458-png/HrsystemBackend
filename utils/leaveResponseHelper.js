@@ -20,10 +20,14 @@
  */
 function normalizeLeaveType(type) {
   if (!type || typeof type !== 'string') return type;
-  const upper = type.trim().toUpperCase().replace(/_/g, ' ');
+  const upper = type.trim().toUpperCase().replace(/[_/]+/g, ' ').replace(/\s+/g, ' ');
   switch (upper) {
     case 'CASUAL':
     case 'CASUAL LEAVE':
+    case 'PAID':
+    case 'PAID LEAVE':
+    case 'PAID CASUAL LEAVE':
+    case 'CASUAL PAID LEAVE':
       return 'CASUAL';
     case 'SICK':
     case 'SICK LEAVE':
@@ -35,6 +39,8 @@ function normalizeLeaveType(type) {
     case 'ANNUAL LEAVE':
     case 'EARNED':
     case 'EARNED LEAVE':
+    case 'EARNED ANNUAL LEAVE':
+    case 'ANNUAL EARNED LEAVE':
       return 'ANNUAL';
     case 'UNPAID':
     case 'UNPAID LEAVE':

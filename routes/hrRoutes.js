@@ -8,7 +8,7 @@ const chatController = require('../controllers/chatController');
 const dailyUpdateController = require('../controllers/dailyUpdateController');
 const authMiddleware = require('../middleware/authMiddleware');
 const roleMiddleware = require('../middleware/roleMiddleware');
-const { documentUpload } = require('../middleware/documentUploadMiddleware');
+const { documentUpload, leaveAttachmentUpload } = require('../middleware/documentUploadMiddleware');
 const {
   createEmployeeValidator,
   updateEmployeeValidator,
@@ -18,6 +18,13 @@ const {
   hrDailyUpdatesQueryValidator,
   departmentScheduleValidator
 } = require('../validators/hrValidator');
+const {
+  checkInValidator,
+  checkOutValidator,
+  breakStartValidator,
+  breakEndValidator,
+  applyLeaveValidator
+} = require('../validators/staffValidator');
 
 
 // Protect all HR routes with JWT authentication and HR/SUPER_ADMIN roles
@@ -55,6 +62,7 @@ router.post('/employees/:id/resign', hrController.resignEmployee);
 
 // Salary management with history tracking
 router.put('/employees/:id/salary', mongoIdParamValidator, hrController.updateSalary);
+router.get('/employees/:id/leave-balance', mongoIdParamValidator, hrController.getLeaveBalance);
 
 // HR Document Management endpoints
 router.post('/employees/:id/documents', documentUpload.single('file'), documentController.uploadDocument);
@@ -64,8 +72,20 @@ router.put('/documents/:docId', documentUpload.single('file'), documentControlle
 router.patch('/documents/:docId/archive', documentController.archiveDocument);
 router.get('/documents/:docId/download', documentController.downloadDocument);
 
-// Attendance
+// Attendance & HR Self Shift Actions
 router.get('/attendance', hrController.getAttendance);
+router.get('/attendance/today', hrController.getMyShiftStatus);
+router.get('/attendance/shift-status', hrController.getMyShiftStatus);
+router.post('/attendance/check-in', checkInValidator, hrController.checkIn);
+router.post('/attendance/check-out', checkOutValidator, hrController.checkOut);
+router.post('/attendance/break-start', breakStartValidator, hrController.startBreak);
+router.post('/attendance/break-end', breakEndValidator, hrController.endBreak);
+router.post('/attendance/break/start', breakStartValidator, hrController.startBreak);
+router.post('/attendance/break/end', breakEndValidator, hrController.endBreak);
+router.post('/attendance/breaks/start', breakStartValidator, hrController.startBreak);
+router.post('/attendance/breaks/end', breakEndValidator, hrController.endBreak);
+router.post('/attendance/:attendanceId/breaks/start', breakStartValidator, hrController.startBreak);
+router.post('/attendance/:attendanceId/breaks/end', breakEndValidator, hrController.endBreak);
 router.get('/attendance/checked-out', hrController.getCheckedOutAttendance);
 router.get('/attendance/checked-out/count', hrController.getCheckedOutAttendance);
 router.post('/attendance/reclassify', hrController.reclassifyHistoricalAttendance);
@@ -73,6 +93,9 @@ router.get('/attendance/:employeeId', hrController.getAttendanceByEmployeeId);
 
 // Leaves
 router.get('/leaves', hrController.getLeaves);
+router.post('/leaves', leaveAttachmentUpload, applyLeaveValidator, hrController.applyLeave);
+router.get('/leaves/balance', hrController.getLeaveBalance);
+router.get('/leave-balance', hrController.getLeaveBalance);
 router.delete('/leaves/all', hrController.clearAllLeaves);
 router.post('/leaves/clear-all', hrController.clearAllLeaves);
 router.delete('/leaves', hrController.bulkDeleteLeaves);

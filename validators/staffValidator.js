@@ -52,6 +52,19 @@ const updateProfileValidator = [
 ];
 
 const checkInValidator = [
+  (req, res, next) => {
+    if (req.body && !req.body.workMode) {
+      const alias = req.body.work_mode || req.body.mode;
+      if (alias !== undefined && alias !== null) {
+        req.body.workMode = alias;
+      }
+    }
+    next();
+  },
+  body('workMode')
+    .optional({ nullable: true })
+    .trim()
+    .isLength({ max: 50 }).withMessage('Work mode must be under 50 characters'),
   body('remarks')
     .optional()
     .trim()
@@ -60,6 +73,19 @@ const checkInValidator = [
 ];
 
 const checkOutValidator = [
+  (req, res, next) => {
+    if (req.body && !req.body.workMode) {
+      const alias = req.body.work_mode || req.body.mode;
+      if (alias !== undefined && alias !== null) {
+        req.body.workMode = alias;
+      }
+    }
+    next();
+  },
+  body('workMode')
+    .optional({ nullable: true })
+    .trim()
+    .isLength({ max: 50 }).withMessage('Work mode must be under 50 characters'),
   body('remarks')
     .optional()
     .trim()

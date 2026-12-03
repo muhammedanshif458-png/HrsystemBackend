@@ -9,7 +9,7 @@ function isWfhWorkMode(workMode) {
 function isOfficeWorkMode(workMode) {
   if (!workMode || typeof workMode !== 'string') return false;
   const normalized = workMode.trim().toUpperCase().replace(/[\s_-]+/g, '');
-  return normalized === 'OFFICE';
+  return normalized === 'OFFICE' || normalized === 'INOFFICE';
 }
 
 function isPresentAttendance(row) {
