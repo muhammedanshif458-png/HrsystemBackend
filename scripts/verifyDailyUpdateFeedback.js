@@ -154,8 +154,12 @@ const check = (name, cond, detail = '') => {
 
   r = await call('DELETE', `/api/staff/daily-updates/${u1}/comments/${reply}`, null, ravi);
   check('7. delete own reply -> 200', r.code === 200, msg(r));
+  r = await call('DELETE', `/api/staff/daily-updates/${u1}/comments/${reply}`, null, priya);
+  check('7. another staff member cannot delete the reply -> 403', r.code === 403, msg(r));
   r = await call('GET', `/api/staff/daily-updates/${u1}/comments`, null, ravi);
-  check('7. deleted reply no longer listed', r.body?.data?.every((c) => c.id !== reply), msg(r));
+  check('7. deleted reply remains as a redacted tombstone', r.code === 200 && r.body?.data?.some((c) => c.id === reply && c.isDeleted === true && c.text === 'This message was deleted'), msg(r));
+  r = await call('GET', `/api/hr/daily-updates/${u1}/comments`, null, hr);
+  check('7. HR sees deleted reply tombstone after refresh', r.code === 200 && r.body?.data?.some((c) => c.id === reply && c.isDeleted === true && c.text === 'This message was deleted'), msg(r));
 
   console.log('\n--- HR side ---');
   r = await call('GET', '/api/hr/daily-updates?reviewStatus=PENDING', null, hr);
@@ -170,7 +174,7 @@ const check = (name, cond, detail = '') => {
   r = await call('PATCH', `/api/hr/daily-updates/${u2}/review`, { status: 'maybe' }, hr);
   check('HR invalid review status -> 422', r.code === 422, msg(r));
   r = await call('GET', `/api/hr/daily-updates/${u1}/comments`, null, hr);
-  check('HR sees full persisted thread', r.code === 200 && r.body.data.length === 2, msg(r));
+  check('HR sees full persisted thread including the deleted reply tombstone', r.code === 200 && r.body.data.length === 4 && r.body.data.some((c) => c.id === reply && c.isDeleted === true), msg(r));
   r = await call('POST', `/api/hr/daily-updates/${u1}/comments`, { text: 'x' }, ravi);
   check('Staff cannot use HR comment endpoint -> 403', r.code === 403, msg(r));
 

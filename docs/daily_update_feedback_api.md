@@ -74,7 +74,7 @@ unread HR comments with `POST /api/staff/daily-updates/:id/feedback/seen`.
 - Staff can reply only after at least one HR comment exists on the update (403 otherwise).
 - Staff can edit/delete only their own replies; HR comments are read-only for staff.
 - Unread = HR comments created after the staff member last called `feedback/seen` on that update.
-- Deleted comments are hidden from all lists.
+- Deleted comments remain in conversations as redacted tombstones (`This message was deleted`) with `isDeleted: true`; original text is never returned.
 - Errors: 403 forbidden, 404 not found, 422 empty/too long text (max 2000) or invalid `reviewStatus`.
 
 Test: `npm run test:daily-feedback` (needs local MongoDB on 127.0.0.1:27017).

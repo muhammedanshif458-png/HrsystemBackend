@@ -15,7 +15,8 @@ const formatComment = (c) => ({
   _id: c._id,
   dailyUpdateId: String(c.dailyUpdate),
   parentId: c.parentId ? String(c.parentId) : null,
-  text: c.text,
+  text: c.isDeleted ? 'This message was deleted' : c.text,
+  isDeleted: Boolean(c.isDeleted),
   authorId: String(c.author),
   authorName: c.authorName || '',
   authorRole: c.authorRole,
@@ -111,7 +112,7 @@ class DailyUpdateFeedbackService {
   }
 
   async _listComments(updateId) {
-    const comments = await DailyUpdateComment.find({ dailyUpdate: updateId, isDeleted: false })
+    const comments = await DailyUpdateComment.find({ dailyUpdate: updateId })
       .sort({ createdAt: 1 })
       .lean();
     return comments.map(formatComment);
