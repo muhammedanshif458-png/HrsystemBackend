@@ -177,6 +177,7 @@ app.set('io', io);
 
 // Start the server (when run directly)
 if (require.main === module) {
+  let breakSweepTimer = null;
   connectDB()
     .then(() => {
       server.listen(env.port, '0.0.0.0', () => {
@@ -184,6 +185,17 @@ if (require.main === module) {
         logger.info(`HR Management Server is running in [${env.nodeEnv}] mode on port ${activePort}`);
         logger.info(`Health check available at http://localhost:${activePort}/api/health`);
         logger.info(`Socket.IO real-time chat gateway active on port ${activePort}`);
+
+        const hrNotificationService = require('./services/hrNotificationService');
+        const sweepMs = Math.max(10000, parseInt(process.env.BREAK_OVERTIME_SWEEP_INTERVAL_MS || '30000', 10) || 30000);
+        breakSweepTimer = setInterval(() => {
+          hrNotificationService.sweepActiveOverdueBreaks().catch((err) => {
+            logger.warn(`Break overtime sweep error: ${err.message}`);
+          });
+        }, sweepMs);
+        if (typeof breakSweepTimer.unref === 'function') {
+          breakSweepTimer.unref();
+        }
       });
     })
     .catch((err) => {
@@ -203,6 +215,10 @@ if (require.main === module) {
   // close the MongoDB connection cleanly instead of dropping it mid-request.
   const shutdown = (signal) => {
     logger.info(`${signal} received. Closing HTTP server and MongoDB connection...`);
+    if (breakSweepTimer) {
+      clearInterval(breakSweepTimer);
+      breakSweepTimer = null;
+    }
     server.close(async () => {
       await disconnectDB();
       process.exit(0);

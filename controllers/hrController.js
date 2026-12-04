@@ -516,12 +516,81 @@ class HRController {
   }
 
   /**
+   * GET /api/hr/leaves/usage-summary
+   */
+  async getLeaveUsageSummary(req, res, next) {
+    try {
+      const usage = await staffService.getOrganizationLeaveUsage({
+        year: req.query.year
+      });
+      return sendSuccess(res, 'Organization leave usage summary fetched successfully', usage);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
    * POST /api/hr/leaves
    */
   async applyLeave(req, res, next) {
     try {
       const leave = await staffService.applyLeave(req.user, req.body, req.file);
       return sendSuccess(res, 'Leave request submitted successfully', leave, 201);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * GET /api/hr/notifications
+   */
+  async getNotifications(req, res, next) {
+    try {
+      const hrNotificationService = require('../services/hrNotificationService');
+      await hrNotificationService.sweepActiveOverdueBreaks().catch(() => {});
+      const result = await hrNotificationService.getHRNotifications({
+        page: req.query.page,
+        limit: req.query.limit,
+        type: req.query.type,
+        category: req.query.category,
+        unreadOnly: req.query.unreadOnly,
+        userId: req.user?._id || req.user?.id || null
+      });
+      return sendSuccess(res, 'HR notifications fetched successfully', result);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * PATCH /api/hr/notifications/:id/read
+   */
+  async markNotificationRead(req, res, next) {
+    try {
+      const hrNotificationService = require('../services/hrNotificationService');
+      const updated = await hrNotificationService.markAsRead(
+        req.params.id,
+        req.user?._id || req.user?.id || null
+      );
+      if (!updated) {
+        return res.status(404).json({ success: false, message: 'Notification not found' });
+      }
+      return sendSuccess(res, 'Notification marked as read', updated);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * PATCH /api/hr/notifications/read-all
+   */
+  async markAllNotificationsRead(req, res, next) {
+    try {
+      const hrNotificationService = require('../services/hrNotificationService');
+      const result = await hrNotificationService.markAllAsRead(
+        req.user?._id || req.user?.id || null
+      );
+      return sendSuccess(res, 'All notifications marked as read', result);
     } catch (err) {
       next(err);
     }

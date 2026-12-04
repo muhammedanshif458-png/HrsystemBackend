@@ -41,11 +41,115 @@ const formatDurationMinutes = (totalMinutes = 0) => {
 
 const getLeaveQuotaBucket = (leaveType) => {
   const norm = normalizeLeaveType(leaveType);
-  if (norm === 'SICK' || norm === 'MEDICAL') return 'SICK';
+  if (norm === 'SICK') return 'SICK';
+  if (norm === 'MEDICAL') return 'MEDICAL';
   if (norm === 'CASUAL') return 'CASUAL';
   if (norm === 'ANNUAL' || norm === 'EARNED') return 'ANNUAL';
   if (norm === 'UNPAID') return 'UNPAID';
   return 'OTHER';
+};
+
+const CORE_LEAVE_TYPES = [
+  { key: 'SICK', label: 'Sick Leave', envKey: 'ANNUAL_SICK_LEAVE_QUOTA', defaultQuota: 12 },
+  { key: 'CASUAL', label: 'Paid / Casual Leave', envKey: 'ANNUAL_CASUAL_LEAVE_QUOTA', defaultQuota: 12 },
+  { key: 'MEDICAL', label: 'Medical Leave', envKey: 'ANNUAL_MEDICAL_LEAVE_QUOTA', defaultQuota: 12 },
+  { key: 'ANNUAL', label: 'Earned / Annual Leave', envKey: 'ANNUAL_EARNED_LEAVE_QUOTA', defaultQuota: 12 }
+];
+
+const resolveLeaveTargetYear = (year = null) => {
+  const currentYear = Number(getDateKey(new Date(), 'Asia/Kolkata').slice(0, 4));
+  const parsedYear = year != null ? Number.parseInt(year, 10) : currentYear;
+  return Number.isFinite(parsedYear) && parsedYear >= 2000 && parsedYear <= 2100 ? parsedYear : currentYear;
+};
+
+const resolveEnvLeaveQuota = (envKey, fallback) => {
+  const raw = Number(process.env[envKey]);
+  return Number.isFinite(raw) ? Math.max(0, raw) : fallback;
+};
+
+const getDepartmentWorkingRulesCached = async (department, refDate, scheduleCache) => {
+  const cacheKey = `${department || 'DEFAULT'}:${refDate.toISOString().slice(0, 10)}`;
+  if (scheduleCache && scheduleCache.has(cacheKey)) {
+    return scheduleCache.get(cacheKey);
+  }
+  const schedule = DepartmentSchedule.getEffectiveSchedule
+    ? await DepartmentSchedule.getEffectiveSchedule(department, refDate)
+    : null;
+  const workingDaysOfWeek = DepartmentSchedule.getWorkingDaysForSchedule
+    ? DepartmentSchedule.getWorkingDaysForSchedule(schedule, department)
+    : [1, 2, 3, 4, 5, 6];
+  const holidaysList = (DepartmentSchedule.getHolidaysForSchedule
+    ? DepartmentSchedule.getHolidaysForSchedule(schedule)
+    : []).map(h => String(h).slice(0, 10));
+  const rules = { workingDaysOfWeek, holidaysList };
+  if (scheduleCache) {
+    scheduleCache.set(cacheKey, rules);
+  }
+  return rules;
+};
+
+const computeEffectiveLeaveContribution = async (
+  leave,
+  { yearStart, yearEnd, yearStartKey, yearEndKey, department, presentConflicts = [], consumedConflictKeys, scheduleCache }
+) => {
+  const bucketKey = getLeaveQuotaBucket(leave.leaveType);
+  const isHalfDay = leave.durationType === 'HALF_DAY' || Number(leave.totalDays ?? leave.duration) === 0.5;
+  const unitWeight = isHalfDay ? 0.5 : 1;
+
+  const leaveStartStr = new Date(leave.startDate).toISOString().slice(0, 10);
+  const leaveEndStr = new Date(leave.endDate).toISOString().slice(0, 10);
+
+  let daysInYear;
+  if (leaveStartStr >= yearStartKey && leaveEndStr <= yearEndKey) {
+    daysInYear = isHalfDay ? 0.5 : Math.max(0.5, Number(leave.totalDays ?? leave.duration) || 1);
+  } else {
+    const { workingDaysOfWeek, holidaysList } = await getDepartmentWorkingRulesCached(department, yearStart, scheduleCache);
+    const rangeStart = new Date(Math.max(new Date(leave.startDate).getTime(), yearStart.getTime()));
+    const rangeEnd = new Date(Math.min(new Date(leave.endDate).getTime(), yearEnd.getTime()));
+    let count = 0;
+    const curr = new Date(Date.UTC(rangeStart.getUTCFullYear(), rangeStart.getUTCMonth(), rangeStart.getUTCDate()));
+    const endUtc = new Date(Date.UTC(rangeEnd.getUTCFullYear(), rangeEnd.getUTCMonth(), rangeEnd.getUTCDate()));
+    while (curr <= endUtc) {
+      const dKey = curr.toISOString().slice(0, 10);
+      if (workingDaysOfWeek.includes(curr.getUTCDay()) && !holidaysList.includes(dKey)) {
+        count += 1;
+      }
+      curr.setUTCDate(curr.getUTCDate() + 1);
+    }
+    daysInYear = count;
+  }
+
+  if (leave.status === 'PENDING') {
+    return {
+      bucketKey,
+      status: 'PENDING',
+      daysInYear: Math.round(daysInYear * 100) / 100,
+      effectiveUsed: 0,
+      adjusted: 0
+    };
+  }
+
+  let deduction = 0;
+  for (const conflict of presentConflicts) {
+    const cKey = conflict.dateKey;
+    if (!cKey || cKey < yearStartKey || cKey > yearEndKey) continue;
+    const idMatched = conflict.leave && String(conflict.leave) === String(leave._id);
+    const dateMatched = cKey >= leaveStartStr && cKey <= leaveEndStr;
+    if ((idMatched || dateMatched) && !consumedConflictKeys.has(`${leave._id}:${cKey}`)) {
+      consumedConflictKeys.add(`${leave._id}:${cKey}`);
+      deduction += unitWeight;
+    }
+  }
+
+  const effectiveUsed = Math.max(0, daysInYear - deduction);
+  const adjusted = Math.max(0, daysInYear - effectiveUsed);
+  return {
+    bucketKey,
+    status: 'APPROVED',
+    daysInYear: Math.round(daysInYear * 100) / 100,
+    effectiveUsed: Math.round(effectiveUsed * 100) / 100,
+    adjusted: Math.round(adjusted * 100) / 100
+  };
 };
 
 class StaffService {
@@ -253,6 +357,15 @@ class StaffService {
         employee: employee._id,
         date: { $gte: utcMidnight, $lte: utcEnd }
       }).lean();
+    }
+
+    if (todayAttendance?.activeBreak?.breakType && !todayAttendance.checkOut) {
+      try {
+        const hrNotificationService = require('./hrNotificationService');
+        await hrNotificationService.checkAttendanceBreakOvertimeOnStatus(todayAttendance, employee, today);
+      } catch (_) {
+        // Non-fatal: overtime notification check must never fail shift status lookup
+      }
     }
 
     const formattedAttendance = todayAttendance ? await this._formatAttendanceRecord(todayAttendance, employee) : null;
@@ -499,6 +612,7 @@ class StaffService {
     }
 
     // If a break is still active at check-out, automatically close it
+    let autoClosedBreak = null;
     if (attendance.activeBreak) {
       const activeBreakId = attendance.activeBreak.breakId;
       let targetBreak = activeBreakId ? attendance.breaks.id(activeBreakId) : null;
@@ -509,6 +623,7 @@ class StaffService {
         targetBreak.endTime = checkOutTime;
         const diffMs = Math.max(0, checkOutTime.getTime() - new Date(targetBreak.startTime).getTime());
         targetBreak.durationMinutes = Math.max(1, Math.round(diffMs / 60000));
+        autoClosedBreak = targetBreak;
       }
       attendance.totalBreakMinutes = attendance.breaks.reduce((sum, b) => sum + (b.durationMinutes || 0), 0);
       attendance.activeBreak = null;
@@ -532,6 +647,20 @@ class StaffService {
     }
 
     await attendance.save();
+    if (autoClosedBreak) {
+      try {
+        const hrNotificationService = require('./hrNotificationService');
+        await hrNotificationService.notifyBreakOvertimeIfExceeded({
+          attendance,
+          employee,
+          breakItem: autoClosedBreak,
+          now: checkOutTime,
+          isEnded: true
+        });
+      } catch (_) {
+        // Non-fatal: overtime notification failure must never block checkout
+      }
+    }
     await this._emitShiftRealtime(user, attendance, employee);
     return attendance;
   }
@@ -744,6 +873,22 @@ class StaffService {
 
     await attendance.save();
 
+    const { getBreakAllowanceConfig } = require('../utils/breakAllowance');
+    const allowanceCfg = getBreakAllowanceConfig(targetBreak.breakType);
+    const overtimeMinutes = Math.max(0, targetBreak.durationMinutes - allowanceCfg.allowedMinutes);
+    try {
+      const hrNotificationService = require('./hrNotificationService');
+      await hrNotificationService.notifyBreakOvertimeIfExceeded({
+        attendance,
+        employee,
+        breakItem: targetBreak,
+        now,
+        isEnded: true
+      });
+    } catch (_) {
+      // Non-fatal: overtime notification failure must never block ending break
+    }
+
     const attendanceJson = attendance.toJSON ? attendance.toJSON() : attendance.toObject();
     const shiftSummary = await this.getShiftSummaryForRecord(attendance, employee);
     await this._emitShiftRealtime(user, attendance, employee, shiftSummary);
@@ -754,6 +899,9 @@ class StaffService {
       attendanceId: attendance._id.toString(),
       breakType: targetBreak.breakType,
       type: targetBreak.breakType,
+      breakLabel: allowanceCfg.breakLabel,
+      allowedMinutes: allowanceCfg.allowedMinutes,
+      overtimeMinutes,
       startTime: targetBreak.startTime ? new Date(targetBreak.startTime).toISOString() : null,
       endTime: targetBreak.endTime ? new Date(targetBreak.endTime).toISOString() : null,
       durationMinutes: targetBreak.durationMinutes,
@@ -1011,23 +1159,19 @@ class StaffService {
       }
     }
 
-    const currentYear = Number(getDateKey(new Date(), 'Asia/Kolkata').slice(0, 4));
-    const parsedYear = year != null ? Number.parseInt(year, 10) : currentYear;
-    const targetYear = Number.isFinite(parsedYear) && parsedYear >= 2000 && parsedYear <= 2100 ? parsedYear : currentYear;
+    const targetYear = resolveLeaveTargetYear(year);
 
-    const sickQuota = Number.isFinite(Number(process.env.ANNUAL_SICK_LEAVE_QUOTA))
-      ? Math.max(0, Number(process.env.ANNUAL_SICK_LEAVE_QUOTA))
-      : 12;
+    const sickQuota = resolveEnvLeaveQuota('ANNUAL_SICK_LEAVE_QUOTA', 12);
     const casualQuota = Number.isFinite(Number(process.env.ANNUAL_CASUAL_LEAVE_QUOTA))
       ? Math.max(0, Number(process.env.ANNUAL_CASUAL_LEAVE_QUOTA))
       : (employee?.paidLeaveAllowance != null ? Math.max(0, Number(employee.paidLeaveAllowance) * 12) : 12);
-    const annualQuota = Number.isFinite(Number(process.env.ANNUAL_EARNED_LEAVE_QUOTA))
-      ? Math.max(0, Number(process.env.ANNUAL_EARNED_LEAVE_QUOTA))
-      : 12;
+    const medicalQuota = resolveEnvLeaveQuota('ANNUAL_MEDICAL_LEAVE_QUOTA', 12);
+    const annualQuota = resolveEnvLeaveQuota('ANNUAL_EARNED_LEAVE_QUOTA', 12);
 
     const buckets = {
       SICK: { key: 'SICK', leaveType: 'SICK', label: 'Sick Leave', annualQuota: sickQuota, used: 0, pending: 0 },
       CASUAL: { key: 'CASUAL', leaveType: 'CASUAL', label: 'Paid / Casual Leave', annualQuota: casualQuota, used: 0, pending: 0 },
+      MEDICAL: { key: 'MEDICAL', leaveType: 'MEDICAL', label: 'Medical Leave', annualQuota: medicalQuota, used: 0, pending: 0 },
       ANNUAL: { key: 'ANNUAL', leaveType: 'ANNUAL', label: 'Earned / Annual Leave', annualQuota: annualQuota, used: 0, pending: 0 },
       UNPAID: { key: 'UNPAID', leaveType: 'UNPAID', label: 'Unpaid Leave', annualQuota: null, used: 0, pending: 0 },
       OTHER: { key: 'OTHER', leaveType: 'OTHER', label: 'Other Leave', annualQuota: null, used: 0, pending: 0 }
@@ -1057,70 +1201,28 @@ class StaffService {
       ]);
 
       const consumedConflictKeys = new Set();
+      const scheduleCache = new Map();
 
       for (const leave of leaves) {
-        const bucketKey = getLeaveQuotaBucket(leave.leaveType);
-        const bucket = buckets[bucketKey] || buckets.OTHER;
+        const contribution = await computeEffectiveLeaveContribution(leave, {
+          yearStart,
+          yearEnd,
+          yearStartKey,
+          yearEndKey,
+          department: employee.department,
+          presentConflicts,
+          consumedConflictKeys,
+          scheduleCache
+        });
+        const bucket = buckets[contribution.bucketKey] || buckets.OTHER;
 
-        const isHalfDay = leave.durationType === 'HALF_DAY' || Number(leave.totalDays ?? leave.duration) === 0.5;
-        const unitWeight = isHalfDay ? 0.5 : 1;
-
-        const leaveStartStr = new Date(leave.startDate).toISOString().slice(0, 10);
-        const leaveEndStr = new Date(leave.endDate).toISOString().slice(0, 10);
-
-        let daysInYear;
-        if (leaveStartStr >= yearStartKey && leaveEndStr <= yearEndKey) {
-          daysInYear = isHalfDay ? 0.5 : Math.max(0.5, Number(leave.totalDays ?? leave.duration) || 1);
-        } else {
-          // Cross-year leave: count working days overlapping targetYear
-          const DepartmentSchedule = require('../models/DepartmentSchedule');
-          const schedule = DepartmentSchedule.getEffectiveSchedule
-            ? await DepartmentSchedule.getEffectiveSchedule(employee.department, yearStart)
-            : null;
-          const workingDaysOfWeek = DepartmentSchedule.getWorkingDaysForSchedule
-            ? DepartmentSchedule.getWorkingDaysForSchedule(schedule, employee.department)
-            : [1, 2, 3, 4, 5, 6];
-          const holidaysList = (DepartmentSchedule.getHolidaysForSchedule
-            ? DepartmentSchedule.getHolidaysForSchedule(schedule)
-            : []).map(h => String(h).slice(0, 10));
-
-          const rangeStart = new Date(Math.max(new Date(leave.startDate).getTime(), yearStart.getTime()));
-          const rangeEnd = new Date(Math.min(new Date(leave.endDate).getTime(), yearEnd.getTime()));
-          let count = 0;
-          const curr = new Date(Date.UTC(rangeStart.getUTCFullYear(), rangeStart.getUTCMonth(), rangeStart.getUTCDate()));
-          const endUtc = new Date(Date.UTC(rangeEnd.getUTCFullYear(), rangeEnd.getUTCMonth(), rangeEnd.getUTCDate()));
-          while (curr <= endUtc) {
-            const dKey = curr.toISOString().slice(0, 10);
-            if (workingDaysOfWeek.includes(curr.getUTCDay()) && !holidaysList.includes(dKey)) {
-              count += 1;
-            }
-            curr.setUTCDate(curr.getUTCDate() + 1);
-          }
-          daysInYear = count;
-        }
-
-        if (leave.status === 'PENDING') {
-          bucket.pending = Math.round((bucket.pending + daysInYear) * 100) / 100;
+        if (contribution.status === 'PENDING') {
+          bucket.pending = Math.round((bucket.pending + contribution.daysInYear) * 100) / 100;
           continue;
         }
 
-        // APPROVED leave: exclude conflict dates resolved as PRESENT (consistent with payroll reconciliation)
-        let deduction = 0;
-        for (const conflict of presentConflicts) {
-          const cKey = conflict.dateKey;
-          if (!cKey || cKey < yearStartKey || cKey > yearEndKey) continue;
-          const idMatched = conflict.leave && String(conflict.leave) === String(leave._id);
-          const dateMatched = cKey >= leaveStartStr && cKey <= leaveEndStr;
-          if ((idMatched || dateMatched) && !consumedConflictKeys.has(`${leave._id}:${cKey}`)) {
-            consumedConflictKeys.add(`${leave._id}:${cKey}`);
-            deduction += unitWeight;
-          }
-        }
-
-        const effectiveUsed = Math.max(0, daysInYear - deduction);
-        const adjusted = Math.max(0, daysInYear - effectiveUsed);
-        conflictAdjustedDays = Math.round((conflictAdjustedDays + adjusted) * 100) / 100;
-        bucket.used = Math.round((bucket.used + effectiveUsed) * 100) / 100;
+        conflictAdjustedDays = Math.round((conflictAdjustedDays + contribution.adjusted) * 100) / 100;
+        bucket.used = Math.round((bucket.used + contribution.effectiveUsed) * 100) / 100;
       }
     }
 
@@ -1144,17 +1246,19 @@ class StaffService {
 
     const sickEntry = formatEntry(buckets.SICK);
     const casualEntry = formatEntry(buckets.CASUAL);
+    const medicalEntry = formatEntry(buckets.MEDICAL);
     const annualEntry = formatEntry(buckets.ANNUAL);
     const unpaidEntry = formatEntry(buckets.UNPAID);
     const otherEntry = formatEntry(buckets.OTHER);
 
-    const leaveTypes = [sickEntry, casualEntry, annualEntry];
+    const leaveTypes = [sickEntry, casualEntry, medicalEntry, annualEntry];
     if (unpaidEntry.used > 0 || unpaidEntry.pending > 0) leaveTypes.push(unpaidEntry);
     if (otherEntry.used > 0 || otherEntry.pending > 0) leaveTypes.push(otherEntry);
 
     const balances = {
       SICK: sickEntry,
       CASUAL: casualEntry,
+      MEDICAL: medicalEntry,
       ANNUAL: annualEntry,
       UNPAID: unpaidEntry
     };
@@ -1162,11 +1266,16 @@ class StaffService {
       balances.OTHER = otherEntry;
     }
 
-    const quotaBacked = [sickEntry, casualEntry, annualEntry];
+    const quotaBacked = [sickEntry, casualEntry, medicalEntry, annualEntry];
     const totalQuota = quotaBacked.reduce((sum, item) => sum + (item.annualQuota || 0), 0);
     const totalUsed = Math.round(quotaBacked.reduce((sum, item) => sum + item.used, 0) * 100) / 100;
     const totalPending = Math.round(Object.values(balances).reduce((sum, item) => sum + item.pending, 0) * 100) / 100;
     const totalAvailable = Math.round(quotaBacked.reduce((sum, item) => sum + (item.available || 0), 0) * 100) / 100;
+
+    let organizationUsage = null;
+    if (isAdmin && !employeeId && !userId) {
+      organizationUsage = await this.getOrganizationLeaveUsage({ year: targetYear });
+    }
 
     return {
       year: targetYear,
@@ -1191,6 +1300,146 @@ class StaffService {
         totalPending,
         totalAvailable,
         conflictAdjustedDays
+      },
+      ...(organizationUsage ? { organizationUsage } : {})
+    };
+  }
+
+  /**
+   * Aggregate live organization-wide leave usage across active employees per leave type
+   * (SICK, CASUAL, MEDICAL, ANNUAL) for HR/Admin dashboard cards.
+   */
+  async getOrganizationLeaveUsage({ year = null } = {}) {
+    const PayrollConflict = require('../models/PayrollConflict');
+    const targetYear = resolveLeaveTargetYear(year);
+    const yearStart = new Date(Date.UTC(targetYear, 0, 1, 0, 0, 0, 0));
+    const yearEnd = new Date(Date.UTC(targetYear, 11, 31, 23, 59, 59, 999));
+    const yearStartKey = `${targetYear}-01-01`;
+    const yearEndKey = `${targetYear}-12-31`;
+
+    const activeEmployees = await Employee.find({ isDeleted: { $ne: true } })
+      .select('_id department')
+      .lean();
+
+    const empDeptMap = new Map();
+    const employeeIds = [];
+    for (const emp of activeEmployees) {
+      empDeptMap.set(String(emp._id), emp.department || null);
+      employeeIds.push(emp._id);
+    }
+
+    const usageMap = {};
+    for (const cfg of CORE_LEAVE_TYPES) {
+      usageMap[cfg.key] = {
+        key: cfg.key,
+        leaveType: cfg.key,
+        label: cfg.label,
+        employeesSet: new Set(),
+        pendingEmployeesSet: new Set(),
+        usedDays: 0,
+        pendingDays: 0,
+        requestsCount: 0
+      };
+    }
+
+    if (employeeIds.length > 0) {
+      const [leaves, presentConflicts] = await Promise.all([
+        Leave.find({
+          employee: { $in: employeeIds },
+          status: { $in: ['APPROVED', 'PENDING'] },
+          startDate: { $lte: yearEnd },
+          endDate: { $gte: yearStart }
+        }).lean(),
+        PayrollConflict.find({
+          employee: { $in: employeeIds },
+          year: targetYear,
+          status: 'RESOLVED',
+          'resolution.decision': 'PRESENT'
+        }).lean()
+      ]);
+
+      const conflictsByEmployee = new Map();
+      for (const conflict of presentConflicts) {
+        const empKey = String(conflict.employee || '');
+        if (!empKey) continue;
+        if (!conflictsByEmployee.has(empKey)) {
+          conflictsByEmployee.set(empKey, []);
+        }
+        conflictsByEmployee.get(empKey).push(conflict);
+      }
+
+      const consumedConflictKeys = new Set();
+      const scheduleCache = new Map();
+
+      for (const leave of leaves) {
+        const empKey = String(leave.employee || '');
+        const contribution = await computeEffectiveLeaveContribution(leave, {
+          yearStart,
+          yearEnd,
+          yearStartKey,
+          yearEndKey,
+          department: empDeptMap.get(empKey) || null,
+          presentConflicts: conflictsByEmployee.get(empKey) || [],
+          consumedConflictKeys,
+          scheduleCache
+        });
+
+        const bucket = usageMap[contribution.bucketKey];
+        if (!bucket) continue;
+
+        if (contribution.status === 'PENDING') {
+          if (contribution.daysInYear > 0) {
+            bucket.pendingDays = Math.round((bucket.pendingDays + contribution.daysInYear) * 100) / 100;
+            if (empKey) bucket.pendingEmployeesSet.add(empKey);
+          }
+          continue;
+        }
+
+        if (contribution.effectiveUsed > 0) {
+          bucket.usedDays = Math.round((bucket.usedDays + contribution.effectiveUsed) * 100) / 100;
+          bucket.requestsCount += 1;
+          if (empKey) bucket.employeesSet.add(empKey);
+        }
+      }
+    }
+
+    const allApprovedEmployees = new Set();
+    const byType = {};
+    const leaveTypes = [];
+
+    for (const cfg of CORE_LEAVE_TYPES) {
+      const raw = usageMap[cfg.key];
+      for (const id of raw.employeesSet) {
+        allApprovedEmployees.add(id);
+      }
+      const entry = {
+        key: raw.key,
+        leaveType: raw.leaveType,
+        label: raw.label,
+        employeesCount: raw.employeesSet.size,
+        employeeCount: raw.employeesSet.size,
+        used: raw.usedDays,
+        usedDays: raw.usedDays,
+        pending: raw.pendingDays,
+        pendingDays: raw.pendingDays,
+        pendingEmployeesCount: raw.pendingEmployeesSet.size,
+        requestsCount: raw.requestsCount
+      };
+      byType[cfg.key] = entry;
+      leaveTypes.push(entry);
+    }
+
+    const totalUsedDays = Math.round(leaveTypes.reduce((sum, item) => sum + item.usedDays, 0) * 100) / 100;
+    const totalPendingDays = Math.round(leaveTypes.reduce((sum, item) => sum + item.pendingDays, 0) * 100) / 100;
+
+    return {
+      year: targetYear,
+      leaveTypes,
+      byType,
+      summary: {
+        totalEmployeesOnLeave: allApprovedEmployees.size,
+        totalUsedDays,
+        totalPendingDays
       }
     };
   }

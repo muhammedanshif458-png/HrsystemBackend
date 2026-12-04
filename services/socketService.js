@@ -251,6 +251,15 @@ class SocketService {
   }
 
   /**
+   * Broadcast deduplicated break overtime alert to authenticated HR users
+   */
+  emitBreakOvertime(notificationData) {
+    if (!io || !notificationData) return;
+    io.to('hr_notifications').emit('break_overtime', notificationData);
+    io.to('hr_notifications').emit('hr_notification', notificationData);
+  }
+
+  /**
    * Broadcast shift/attendance state changes to all active sessions for that user
    * and to HR dashboards monitoring daily attendance.
    */

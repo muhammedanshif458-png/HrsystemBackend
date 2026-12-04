@@ -307,7 +307,66 @@ async function main() {
     assert.strictEqual(hrViewStaffBal.body.data.balances.SICK.used, 1.5);
     console.log('  [PASS] HR can query staff leave balance cleanly while staff cross-access is 403');
 
-    // 14. Quick leave request via POST /api/hr/leaves (Paid / Casual Leave alias) & overlap check
+    // 14. Org-wide leave usage (SICK, CASUAL, MEDICAL, ANNUAL) reflects distinct employees & exact days
+    const hrEmp = await Employee.findOne({ email: 'hr.lead@company.com' });
+    assert.ok(hrEmp, 'HR auto-created Employee profile exists');
+    await Leave.create({
+      employee: staffEmp._id,
+      leaveType: 'MEDICAL',
+      durationType: 'FULL_DAY',
+      totalDays: 2,
+      duration: 2,
+      startDate: new Date(`${year}-04-12T00:00:00.000Z`),
+      endDate: new Date(`${year}-04-13T00:00:00.000Z`),
+      reason: 'Hospital procedure',
+      status: 'APPROVED'
+    });
+    await Leave.create({
+      employee: hrEmp._id,
+      leaveType: 'MEDICAL',
+      durationType: 'HALF_DAY',
+      halfDaySession: 'AFTERNOON',
+      totalDays: 0.5,
+      duration: 0.5,
+      startDate: new Date(`${year}-04-14T00:00:00.000Z`),
+      endDate: new Date(`${year}-04-14T00:00:00.000Z`),
+      reason: 'Follow-up checkup',
+      status: 'APPROVED'
+    });
+    await Leave.create({
+      employee: staffEmp._id,
+      leaveType: 'ANNUAL',
+      durationType: 'FULL_DAY',
+      totalDays: 3,
+      duration: 3,
+      startDate: new Date(`${year}-04-20T00:00:00.000Z`),
+      endDate: new Date(`${year}-04-22T00:00:00.000Z`),
+      reason: 'Annual vacation',
+      status: 'APPROVED'
+    });
+
+    const hrUsageBalRes = await request(server, 'GET', `/api/hr/leaves/balance?year=${year}`, hrToken);
+    assert.strictEqual(hrUsageBalRes.status, 200, 'GET /api/hr/leaves/balance for HR succeeds');
+    assert.ok(hrUsageBalRes.body.data.balances.MEDICAL, 'Personal balances keep MEDICAL separate from SICK');
+    assert.strictEqual(hrUsageBalRes.body.data.balances.MEDICAL.used, 0.5, 'HR own medical used is 0.5 (not merged into SICK)');
+    assert.strictEqual(hrUsageBalRes.body.data.balances.SICK.used, 0, 'HR own sick used remains 0');
+    const orgUsage = hrUsageBalRes.body.data.organizationUsage;
+    assert.ok(orgUsage && orgUsage.byType, 'organizationUsage returned for HR admin');
+    assert.strictEqual(orgUsage.byType.SICK.employeesCount, 1, 'SICK employeesCount = 1');
+    assert.strictEqual(orgUsage.byType.SICK.usedDays, 1.5, 'SICK org usedDays = 1.5');
+    assert.strictEqual(orgUsage.byType.CASUAL.employeesCount, 1, 'CASUAL employeesCount = 1');
+    assert.strictEqual(orgUsage.byType.CASUAL.usedDays, 1, 'CASUAL org usedDays = 1 after PRESENT conflict');
+    assert.strictEqual(orgUsage.byType.MEDICAL.employeesCount, 2, 'MEDICAL employeesCount = 2 distinct employees');
+    assert.strictEqual(orgUsage.byType.MEDICAL.usedDays, 2.5, 'MEDICAL org usedDays = 2 + 0.5 = 2.5');
+    assert.strictEqual(orgUsage.byType.ANNUAL.employeesCount, 1, 'ANNUAL employeesCount = 1');
+    assert.strictEqual(orgUsage.byType.ANNUAL.usedDays, 3, 'ANNUAL org usedDays = 3');
+
+    const usageSummaryRes = await request(server, 'GET', `/api/hr/leaves/usage-summary?year=${year}`, hrToken);
+    assert.strictEqual(usageSummaryRes.status, 200, 'GET /api/hr/leaves/usage-summary succeeds');
+    assert.strictEqual(usageSummaryRes.body.data.leaveTypes.length, 4, 'Usage summary returns all 4 core leave types');
+    console.log('  [PASS] MEDICAL separated from SICK and org usage aggregates all 4 leave types accurately');
+
+    // 15. Quick leave request via POST /api/hr/leaves (Paid / Casual Leave alias) & overlap check
     const hrApplyLeave = await request(server, 'POST', '/api/hr/leaves', hrToken, {
       leaveType: 'Paid / Casual Leave',
       startDate: `${year}-05-18`,

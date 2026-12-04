@@ -180,6 +180,7 @@ class HRService {
     const notCheckedIn = Math.max(0, activeIds.size - coveredEmployeeIds.size);
 
     let shiftFields = {};
+    let leaveUsageFields = {};
     if (currentUser && currentUser._id) {
       try {
         const staffService = require('./staffService');
@@ -197,6 +198,19 @@ class HRService {
         };
       } catch (_) {
         // Non-fatal: dashboard aggregate stats must never fail due to personal shift summary lookup
+      }
+
+      if (['HR', 'SUPER_ADMIN'].includes(currentUser.role)) {
+        try {
+          const staffService = require('./staffService');
+          const organizationUsage = await staffService.getOrganizationLeaveUsage();
+          leaveUsageFields = {
+            leaveUsageSummary: organizationUsage,
+            organizationUsage
+          };
+        } catch (_) {
+          // Non-fatal: dashboard aggregate stats must never fail due to org leave usage aggregation
+        }
       }
     }
 
@@ -227,7 +241,8 @@ class HRService {
       lateCheckIns: metrics.lateArrivals || 0,
       pendingLeaves,
       approvedLeaves,
-      ...shiftFields
+      ...shiftFields,
+      ...leaveUsageFields
     };
   }
 

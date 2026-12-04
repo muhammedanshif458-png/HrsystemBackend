@@ -33,6 +33,11 @@ router.use(authMiddleware, roleMiddleware('HR', 'SUPER_ADMIN'));
 // Dashboard
 router.get('/dashboard', hrController.getDashboard);
 
+// HR Notifications (persisted alerts such as break overtime)
+router.get('/notifications', hrController.getNotifications);
+router.patch('/notifications/read-all', hrController.markAllNotificationsRead);
+router.patch('/notifications/:id/read', mongoIdParamValidator, hrController.markNotificationRead);
+
 // Departments & Schedules
 router.get('/departments', hrController.getDepartments);
 router.get('/departments/schedules', hrController.getDepartmentSchedules);
@@ -95,6 +100,7 @@ router.get('/attendance/:employeeId', hrController.getAttendanceByEmployeeId);
 router.get('/leaves', hrController.getLeaves);
 router.post('/leaves', leaveAttachmentUpload, applyLeaveValidator, hrController.applyLeave);
 router.get('/leaves/balance', hrController.getLeaveBalance);
+router.get('/leaves/usage-summary', hrController.getLeaveUsageSummary);
 router.get('/leave-balance', hrController.getLeaveBalance);
 router.delete('/leaves/all', hrController.clearAllLeaves);
 router.post('/leaves/clear-all', hrController.clearAllLeaves);
