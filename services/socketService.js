@@ -97,6 +97,10 @@ class SocketService {
       socket.join('company');
       socket.emit('joined_room', { conversationType: 'COMPANY', conversationId: 'company', room: 'company', autoJoined: true });
 
+      const userRoom = `user:${user._id.toString()}`;
+      socket.join(userRoom);
+      socket.emit('joined_room', { room: userRoom, autoJoined: true });
+
       // Explicit join_hr_notifications request
       socket.on('join_hr_notifications', (_data, callback) => {
         try {
@@ -244,6 +248,18 @@ class SocketService {
   emitTaskCompleted(taskData) {
     if (!io) return;
     io.to('hr_notifications').emit('task_completed', taskData);
+  }
+
+  /**
+   * Broadcast shift/attendance state changes to all active sessions for that user
+   * and to HR dashboards monitoring daily attendance.
+   */
+  emitShiftUpdated(userId, shiftData) {
+    if (!io || !shiftData) return;
+    if (userId) {
+      io.to(`user:${userId.toString()}`).emit('shift_updated', shiftData);
+    }
+    io.to('hr_notifications').emit('attendance_updated', shiftData);
   }
 
   emitCompanyNewMessage(message) {

@@ -203,6 +203,23 @@ class StaffService {
     return this.buildShiftSummary(attendance, schedule, employee);
   }
 
+  async _emitShiftRealtime(user, attendance, employee, precomputedShiftSummary = null) {
+    try {
+      const socketService = require('./socketService');
+      const attJson = attendance?.toJSON ? attendance.toJSON() : attendance;
+      const shiftSummary = precomputedShiftSummary || await this.getShiftSummaryForRecord(attendance, employee);
+      socketService.emitShiftUpdated(user?._id, {
+        userId: user?._id ? String(user._id) : null,
+        employeeId: employee?.employeeId || null,
+        ...shiftSummary,
+        shiftSummary,
+        attendance: attJson
+      });
+    } catch (_) {
+      // Non-fatal: realtime broadcast failure must never block attendance persistence
+    }
+  }
+
   /**
    * Returns current day's attendance + shift status summary for the authenticated user.
    */
@@ -434,6 +451,7 @@ class StaffService {
     });
 
     await attendance.save();
+    await this._emitShiftRealtime(user, attendance, employee);
     return attendance;
   }
 
@@ -514,6 +532,7 @@ class StaffService {
     }
 
     await attendance.save();
+    await this._emitShiftRealtime(user, attendance, employee);
     return attendance;
   }
 
@@ -613,6 +632,7 @@ class StaffService {
 
     const attendanceJson = attendance.toJSON ? attendance.toJSON() : attendance.toObject();
     const shiftSummary = await this.getShiftSummaryForRecord(attendance, employee);
+    await this._emitShiftRealtime(user, attendance, employee, shiftSummary);
     return {
       ...attendanceJson,
       breakId: addedBreak._id.toString(),
@@ -726,6 +746,7 @@ class StaffService {
 
     const attendanceJson = attendance.toJSON ? attendance.toJSON() : attendance.toObject();
     const shiftSummary = await this.getShiftSummaryForRecord(attendance, employee);
+    await this._emitShiftRealtime(user, attendance, employee, shiftSummary);
     return {
       ...attendanceJson,
       breakId: targetBreak._id.toString(),

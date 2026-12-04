@@ -155,6 +155,22 @@ async function main() {
     assert.ok(hrCheckIn.body.data.shiftSummary, 'Returns shiftSummary');
     console.log('  [PASS] HR check-in succeeds with workMode In-Office and shiftSummary');
 
+    // 6b. Duplicate same-day HR check-in MUST be rejected with 400 and keep original checkInTime intact
+    const hrDuplicateCheckIn = await request(server, 'POST', '/api/hr/attendance/check-in', hrToken, {
+      workMode: 'In-Office',
+      remarks: 'Second session duplicate attempt'
+    });
+    assert.strictEqual(hrDuplicateCheckIn.status, 400, 'Duplicate HR check-in rejected with HTTP 400');
+    assert.match(String(hrDuplicateCheckIn.body.message || ''), /already checked in/i);
+    const hrStatusAfterDup = await request(server, 'GET', '/api/hr/attendance/shift-status', hrToken);
+    assert.strictEqual(hrStatusAfterDup.status, 200);
+    assert.strictEqual(
+      hrStatusAfterDup.body.data.checkInTime,
+      hrCheckIn.body.data.checkInTime,
+      'Original checkInTime remains unchanged after duplicate attempt'
+    );
+    console.log('  [PASS] Duplicate same-day check-in blocked with 400 and preserves original checkInTime');
+
     // 7. Super Admin check-in via /api/staff/attendance/check-in with workMode: WFH -> 201 (no 403/404)
     const saCheckIn = await request(server, 'POST', '/api/staff/attendance/check-in', saToken, {
       workMode: 'WFH',
