@@ -16,6 +16,20 @@ function getDateParts(date, timeZone = env.birthdayTimeZone) {
   return { year: Number(values.year), month: Number(values.month), day: Number(values.day) };
 }
 
+function toValidatedUtcDate(year, month, day) {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return null;
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const candidate = new Date(Date.UTC(year, month - 1, day, 0, 0, 0, 0));
+  if (
+    candidate.getUTCFullYear() !== year ||
+    candidate.getUTCMonth() !== month - 1 ||
+    candidate.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return candidate;
+}
+
 function parseCalendarDateForStorage(rawDob, timeZone = env.birthdayTimeZone) {
   if (!rawDob || rawDob === '') return null;
   if (rawDob instanceof Date) {
@@ -32,22 +46,17 @@ function parseCalendarDateForStorage(rawDob, timeZone = env.birthdayTimeZone) {
 
   const isoDateMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:$|T00:00:00(?:\.\d+)?Z?$|\s+00:00:00$)/i.exec(trimmed);
   if (isoDateMatch) {
-    const year = Number(isoDateMatch[1]);
-    const month = Number(isoDateMatch[2]);
-    const day = Number(isoDateMatch[3]);
-    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-      return new Date(Date.UTC(year, month - 1, day, 0, 0, 0, 0));
-    }
+    return toValidatedUtcDate(Number(isoDateMatch[1]), Number(isoDateMatch[2]), Number(isoDateMatch[3]));
   }
 
   const dmyMatch = /^(\d{1,2})[/\-](\d{1,2})[/\-](\d{4})$/.exec(trimmed);
   if (dmyMatch) {
-    const day = Number(dmyMatch[1]);
-    const month = Number(dmyMatch[2]);
-    const year = Number(dmyMatch[3]);
-    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-      return new Date(Date.UTC(year, month - 1, day, 0, 0, 0, 0));
-    }
+    return toValidatedUtcDate(Number(dmyMatch[3]), Number(dmyMatch[2]), Number(dmyMatch[1]));
+  }
+
+  const ymdSlashMatch = /^(\d{4})\/(\d{1,2})\/(\d{1,2})$/.exec(trimmed);
+  if (ymdSlashMatch) {
+    return toValidatedUtcDate(Number(ymdSlashMatch[1]), Number(ymdSlashMatch[2]), Number(ymdSlashMatch[3]));
   }
 
   const parsed = new Date(trimmed);

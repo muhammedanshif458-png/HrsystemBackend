@@ -1,6 +1,22 @@
 const mongoose = require('mongoose');
 const { body, param, query } = require('express-validator');
 const { validate } = require('./authValidator');
+const { parseCalendarDateForStorage, getDateParts } = require('../services/birthdayTodayService');
+
+const validateDateOfBirth = (value) => {
+  if (value === null || value === '' || value === undefined) return true;
+  if (typeof value === 'boolean') throw new Error('Date of birth must be a valid date');
+  const parsed = parseCalendarDateForStorage(value);
+  if (!parsed) {
+    throw new Error('Date of birth must be a valid date');
+  }
+  const todayParts = getDateParts(new Date());
+  const todayUtcEnd = new Date(Date.UTC(todayParts.year, todayParts.month - 1, todayParts.day, 23, 59, 59, 999));
+  if (parsed > todayUtcEnd) {
+    throw new Error('Date of birth cannot be in the future');
+  }
+  return true;
+};
 
 // Accept dropdown labels like "Male", "Full Time", "full-time", "On Leave" and store
 // them in the canonical enum form (MALE, FULL_TIME, ON_LEAVE) the database expects.
@@ -86,18 +102,7 @@ const createEmployeeValidator = [
     .withMessage('Gender must be MALE, FEMALE, or OTHER'),
   body('dateOfBirth')
     .optional({ nullable: true })
-    .custom((value) => {
-      if (value === null || value === '' || value === undefined) return true;
-      if (typeof value === 'boolean') throw new Error('Date of birth must be a valid date');
-      const d = new Date(value);
-      if (isNaN(d.getTime())) {
-        throw new Error('Date of birth must be a valid date');
-      }
-      if (d > new Date()) {
-        throw new Error('Date of birth cannot be in the future');
-      }
-      return true;
-    }),
+    .custom(validateDateOfBirth),
   validate
 ];
 
@@ -169,18 +174,7 @@ const updateEmployeeValidator = [
     .withMessage('Status must be ACTIVE, INACTIVE, ON_LEAVE, TERMINATED, or RESIGNED'),
   body('dateOfBirth')
     .optional({ nullable: true })
-    .custom((value) => {
-      if (value === null || value === '' || value === undefined) return true;
-      if (typeof value === 'boolean') throw new Error('Date of birth must be a valid date');
-      const d = new Date(value);
-      if (isNaN(d.getTime())) {
-        throw new Error('Date of birth must be a valid date');
-      }
-      if (d > new Date()) {
-        throw new Error('Date of birth cannot be in the future');
-      }
-      return true;
-    }),
+    .custom(validateDateOfBirth),
   validate
 ];
 

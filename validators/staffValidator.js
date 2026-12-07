@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const { body, param } = require('express-validator');
 const { validate } = require('./authValidator');
 const { normalizeLeaveType } = require('../utils/leaveResponseHelper');
+const { parseCalendarDateForStorage, getDateParts } = require('../services/birthdayTodayService');
 
 const updateProfileValidator = [
   body('phone')
@@ -27,11 +28,13 @@ const updateProfileValidator = [
     .custom((value) => {
       if (value === null || value === '' || value === undefined) return true;
       if (typeof value === 'boolean') throw new Error('Date of birth must be a valid date');
-      const d = new Date(value);
-      if (isNaN(d.getTime())) {
+      const parsed = parseCalendarDateForStorage(value);
+      if (!parsed) {
         throw new Error('Date of birth must be a valid date');
       }
-      if (d > new Date()) {
+      const todayParts = getDateParts(new Date());
+      const todayUtcEnd = new Date(Date.UTC(todayParts.year, todayParts.month - 1, todayParts.day, 23, 59, 59, 999));
+      if (parsed > todayUtcEnd) {
         throw new Error('Date of birth cannot be in the future');
       }
       return true;

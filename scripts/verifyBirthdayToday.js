@@ -84,6 +84,12 @@ async function run() {
     // IST midnight (+05:30) saved in ISO offset does not shift backward a calendar day
     const istOffsetStored = parseCalendarDateForStorage('2000-07-12T00:00:00+05:30');
     assert.strictEqual(istOffsetStored.toISOString().slice(0, 10), '2000-07-12', 'IST midnight stored without previous-day shift');
+    // 7/12 (DD/MM/YYYY) unambiguously parses as December 7, never July 12
+    assert.strictEqual(parseCalendarDateForStorage('07/12/2000').toISOString().slice(0, 10), '2000-12-07', '07/12/2000 stored as Dec 7 (2000-12-07)');
+    assert.strictEqual(parseCalendarDateForStorage('07-12-2000').toISOString().slice(0, 10), '2000-12-07', '07-12-2000 stored as Dec 7 (2000-12-07)');
+    assert.strictEqual(isBirthdayToday('07/12/2000', { year: 2026, month: 12, day: 7 }), true, '07/12/2000 matches Dec 7');
+    assert.strictEqual(isBirthdayToday('07/12/2000', { year: 2026, month: 7, day: 12 }), false, '07/12/2000 does not match July 12');
+    assert.strictEqual(parseCalendarDateForStorage('2000-02-30'), null, 'impossible calendar date returns null');
     assert.deepStrictEqual(extractCalendarMonthDay('2000-07-12T00:00:00+05:30'), { month: 7, day: 12 }, 'extractCalendarMonthDay handles offset ISO strings');
     assert.strictEqual(isBirthdayToday('2000-07-12T00:00:00.000Z', { year: 2026, month: 7, day: 12 }), true, 'ISO timestamp matches MM-DD');
     await addEmployee('IstOffset', 'ACTIVE', new Date(`${today.year - 25}-${String(today.month).padStart(2, '0')}-${String(today.day).padStart(2, '0')}T00:00:00+05:30`));

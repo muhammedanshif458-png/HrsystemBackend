@@ -398,6 +398,39 @@ async function runBirthdayTestSuite() {
     assert(getUpdated.statusCode === 200, 'Get employee by ID returns 200');
     assert(getUpdated.body.data.dateOfBirth.startsWith('1995-08-25'), 'Employee record persisted updated dateOfBirth');
 
+    // Create employee with DD/MM/YYYY (07/12/2000 -> Dec 7) and >12 day (13/12/2000)
+    const dmyDobRes = await makeRequest(server, 'POST', '/api/hr/employees', { Authorization: `Bearer ${hrToken}` }, {
+      name: 'Dec Seven Employee',
+      email: 'dec.seven@test.com',
+      password: 'ValidDob@2026',
+      department: 'Tech',
+      designation: 'Developer',
+      dateOfBirth: '07/12/2000'
+    });
+    assert(dmyDobRes.statusCode === 201, 'Create employee with 07/12/2000 DD/MM/YYYY returns 201');
+    assert(dmyDobRes.body.data.dateOfBirth.startsWith('2000-12-07'), '07/12/2000 stored as Dec 7 (2000-12-07), not July 12');
+
+    const dmyGt12Res = await makeRequest(server, 'POST', '/api/hr/employees', { Authorization: `Bearer ${hrToken}` }, {
+      name: 'Dec Thirteen Employee',
+      email: 'dec.thirteen@test.com',
+      password: 'ValidDob@2026',
+      department: 'Tech',
+      designation: 'Developer',
+      dateOfBirth: '13/12/2000'
+    });
+    assert(dmyGt12Res.statusCode === 201, 'Create employee with 13/12/2000 DD/MM/YYYY returns 201');
+    assert(dmyGt12Res.body.data.dateOfBirth.startsWith('2000-12-13'), '13/12/2000 stored cleanly as 2000-12-13');
+
+    const impossibleDobRes = await makeRequest(server, 'POST', '/api/hr/employees', { Authorization: `Bearer ${hrToken}` }, {
+      name: 'Impossible Dob',
+      email: 'impossible.dob@test.com',
+      password: 'ValidDob@2026',
+      department: 'Tech',
+      designation: 'Developer',
+      dateOfBirth: '30/02/2000'
+    });
+    assert(impossibleDobRes.statusCode === 422, 'Impossible calendar date (30/02/2000) returns 422');
+
     // -------------------------------------------------------------------------
     // SUMMARY
     // -------------------------------------------------------------------------
