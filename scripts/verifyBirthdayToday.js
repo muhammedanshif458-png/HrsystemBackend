@@ -10,7 +10,13 @@ const { connectTestDatabase } = require('./testDatabase');
 const User = require('../models/User');
 const Employee = require('../models/Employee');
 const { generateAccessToken } = require('../utils/jwt');
-const { getDateParts, isBirthdayToday, getTodaysBirthdays } = require('../services/birthdayTodayService');
+const {
+  getDateParts,
+  extractCalendarMonthDay,
+  parseCalendarDateForStorage,
+  isBirthdayToday,
+  getTodaysBirthdays
+} = require('../services/birthdayTodayService');
 const env = require('../config/env');
 
 const request = (server, method, path, token) => new Promise((resolve, reject) => {
@@ -75,6 +81,15 @@ async function run() {
     assert.strictEqual(isBirthdayToday(dob(2, 29), { year: 2026, month: 2, day: 28 }), true, 'Feb 29 celebrated Feb 28 in non-leap year');
     assert.strictEqual(isBirthdayToday(dob(2, 29), { year: 2026, month: 3, day: 1 }), false, 'Feb 29 not celebrated March 1');
     assert.deepStrictEqual(getDateParts(new Date('2026-11-13T18:45:00.000Z'), 'Asia/Kolkata'), { year: 2026, month: 11, day: 14 }, 'timezone date-boundary case uses configured company date');
+    // IST midnight (+05:30) saved in ISO offset does not shift backward a calendar day
+    const istOffsetStored = parseCalendarDateForStorage('2000-07-12T00:00:00+05:30');
+    assert.strictEqual(istOffsetStored.toISOString().slice(0, 10), '2000-07-12', 'IST midnight stored without previous-day shift');
+    assert.deepStrictEqual(extractCalendarMonthDay('2000-07-12T00:00:00+05:30'), { month: 7, day: 12 }, 'extractCalendarMonthDay handles offset ISO strings');
+    assert.strictEqual(isBirthdayToday('2000-07-12T00:00:00.000Z', { year: 2026, month: 7, day: 12 }), true, 'ISO timestamp matches MM-DD');
+    await addEmployee('IstOffset', 'ACTIVE', new Date(`${today.year - 25}-${String(today.month).padStart(2, '0')}-${String(today.day).padStart(2, '0')}T00:00:00+05:30`));
+    const withIstOffset = await getTodaysBirthdays({ now, timeZone: env.birthdayTimeZone });
+    assert(withIstOffset.birthdays.some(person => person.name === 'IstOffset Birthday'), 'IST offset DOB matches today cleanly');
+    assert(withIstOffset.birthdays[0].birthdayFormatted.length > 0, 'birthdayFormatted populated cleanly');
     const otherMonth = today.month === 12 ? 1 : today.month + 1;
     const noToday = await getTodaysBirthdays({ now: new Date(Date.UTC(today.year, otherMonth - 1, 1, 12)), timeZone: env.birthdayTimeZone });
     assert.deepStrictEqual(noToday.birthdays, [], 'employees with birthdays on a different date are excluded');

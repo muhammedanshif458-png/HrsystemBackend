@@ -181,6 +181,16 @@ class HRService {
 
     let shiftFields = {};
     let leaveUsageFields = {};
+    let birthdayFields = {};
+    try {
+      const { getTodaysBirthdays } = require('./birthdayTodayService');
+      const bRes = await getTodaysBirthdays();
+      birthdayFields = {
+        todayBirthdays: bRes.birthdays || []
+      };
+    } catch (_) {
+      // Non-fatal: dashboard aggregate stats must never fail due to birthday lookup
+    }
     if (currentUser && currentUser._id) {
       try {
         const staffService = require('./staffService');
@@ -242,7 +252,8 @@ class HRService {
       pendingLeaves,
       approvedLeaves,
       ...shiftFields,
-      ...leaveUsageFields
+      ...leaveUsageFields,
+      ...birthdayFields
     };
   }
 
@@ -461,7 +472,7 @@ return {
       lastName,
       email: normalizedEmail,
       phone: phone || '',
-      dateOfBirth: (dateOfBirth && dateOfBirth !== '') ? new Date(dateOfBirth) : null,
+      dateOfBirth: require('./birthdayTodayService').parseCalendarDateForStorage(dateOfBirth),
       gender: gender || 'OTHER',
       department,
       designation,
@@ -670,7 +681,7 @@ return {
     employee.email = normalizedEmail;
   }
   if (updateData.dateOfBirth !== undefined) {
-    employee.dateOfBirth = (updateData.dateOfBirth && updateData.dateOfBirth !== '') ? new Date(updateData.dateOfBirth) : null;
+    employee.dateOfBirth = require('./birthdayTodayService').parseCalendarDateForStorage(updateData.dateOfBirth);
   }
   Object.keys(updateData).forEach((key) => {
     if (
