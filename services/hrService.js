@@ -182,47 +182,53 @@ class HRService {
     let shiftFields = {};
     let leaveUsageFields = {};
     let birthdayFields = {};
-    try {
-      const { getTodaysBirthdays } = require('./birthdayTodayService');
-      const bRes = await getTodaysBirthdays();
-      birthdayFields = {
-        todayBirthdays: bRes.birthdays || []
-      };
-    } catch (_) {
-      // Non-fatal: dashboard aggregate stats must never fail due to birthday lookup
-    }
-    if (currentUser && currentUser._id) {
-      try {
-        const staffService = require('./staffService');
-        const shiftData = await staffService.getTodayShiftStatus(currentUser);
-        shiftFields = {
-          myShift: shiftData.shiftSummary,
-          shiftSummary: shiftData.shiftSummary,
-          shiftWindow: shiftData.shiftWindow,
-          shiftStatus: shiftData.shiftStatus,
-          shiftStatusLabel: shiftData.shiftStatusLabel,
-          checkInTime: shiftData.checkInTime,
-          checkOutTime: shiftData.checkOutTime,
-          workMode: shiftData.workMode,
-          duration: shiftData.duration
-        };
-      } catch (_) {
-        // Non-fatal: dashboard aggregate stats must never fail due to personal shift summary lookup
-      }
+    const { getTodaysBirthdays } = require('./birthdayTodayService');
+    const staffService = require('./staffService');
 
-      if (['HR', 'SUPER_ADMIN'].includes(currentUser.role)) {
-        try {
-          const staffService = require('./staffService');
-          const organizationUsage = await staffService.getOrganizationLeaveUsage();
+    const birthdayTask = getTodaysBirthdays()
+      .then((bRes) => {
+        birthdayFields = {
+          todayBirthdays: bRes.birthdays || []
+        };
+      })
+      .catch(() => {
+        // Non-fatal: dashboard aggregate stats must never fail due to birthday lookup
+      });
+
+    const shiftTask = (currentUser && currentUser._id)
+      ? staffService.getTodayShiftStatus(currentUser)
+        .then((shiftData) => {
+          shiftFields = {
+            myShift: shiftData.shiftSummary,
+            shiftSummary: shiftData.shiftSummary,
+            shiftWindow: shiftData.shiftWindow,
+            shiftStatus: shiftData.shiftStatus,
+            shiftStatusLabel: shiftData.shiftStatusLabel,
+            checkInTime: shiftData.checkInTime,
+            checkOutTime: shiftData.checkOutTime,
+            workMode: shiftData.workMode,
+            duration: shiftData.duration
+          };
+        })
+        .catch(() => {
+          // Non-fatal: dashboard aggregate stats must never fail due to personal shift summary lookup
+        })
+      : Promise.resolve();
+
+    const leaveUsageTask = (currentUser && currentUser._id && ['HR', 'SUPER_ADMIN'].includes(currentUser.role))
+      ? staffService.getOrganizationLeaveUsage()
+        .then((organizationUsage) => {
           leaveUsageFields = {
             leaveUsageSummary: organizationUsage,
             organizationUsage
           };
-        } catch (_) {
+        })
+        .catch(() => {
           // Non-fatal: dashboard aggregate stats must never fail due to org leave usage aggregation
-        }
-      }
-    }
+        })
+      : Promise.resolve();
+
+    await Promise.all([birthdayTask, shiftTask, leaveUsageTask]);
 
     return {
       totalEmployees,
@@ -1735,15 +1741,18 @@ return {
    */
   async getCompanyBirthdays(daysAhead = 30, referenceDate = new Date()) {
     const Employee = require('../models/Employee');
+    const { getDateParts, extractCalendarMonthDay } = require('./birthdayTodayService');
     const employees = await Employee.find({
       status: { $in: ['ACTIVE', 'ON_LEAVE', 'PROBATION', 'active', 'on_leave', 'probation'] },
+      isDeleted: { $ne: true },
       dateOfBirth: { $ne: null }
     }).select('firstName lastName department designation profileImage dateOfBirth employeeId').lean();
 
     const ref = referenceDate instanceof Date ? referenceDate : new Date(referenceDate);
-    const currentYear = ref.getFullYear();
-    const currentMonth = ref.getMonth() + 1; // 1-12
-    const currentDay = ref.getDate(); // 1-31
+    const refParts = getDateParts(ref);
+    const currentYear = refParts.year;
+    const currentMonth = refParts.month; // 1-12
+    const currentDay = refParts.day; // 1-31
 
     const isLeapYear = (year) => (year % 4 === 0 && year % 100 !== 0) || (year % 400 === 0);
 
@@ -1753,8 +1762,8 @@ return {
 
     const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-    // Midnight of reference date in local calendar context
-    const todayMidnight = new Date(currentYear, currentMonth - 1, currentDay, 0, 0, 0, 0);
+    // Midnight of reference date in configured company timezone calendar context
+    const todayMidnight = new Date(Date.UTC(currentYear, currentMonth - 1, currentDay, 0, 0, 0, 0));
 
     for (const emp of employees) {
       if (!emp.dateOfBirth) continue;
@@ -1762,27 +1771,9 @@ return {
       if (seenIds.has(empIdStr)) continue;
       seenIds.add(empIdStr);
 
-      let bMonth, bDay;
-      if (emp.dateOfBirth instanceof Date) {
-        bMonth = emp.dateOfBirth.getUTCMonth() + 1;
-        bDay = emp.dateOfBirth.getUTCDate();
-      } else if (typeof emp.dateOfBirth === 'string') {
-        const parts = emp.dateOfBirth.split('T')[0].split('-');
-        if (parts.length >= 3) {
-          bMonth = parseInt(parts[1], 10);
-          bDay = parseInt(parts[2], 10);
-        } else {
-          const d = new Date(emp.dateOfBirth);
-          if (isNaN(d.getTime())) continue;
-          bMonth = d.getUTCMonth() + 1;
-          bDay = d.getUTCDate();
-        }
-      } else {
-        const d = new Date(emp.dateOfBirth);
-        if (isNaN(d.getTime())) continue;
-        bMonth = d.getUTCMonth() + 1;
-        bDay = d.getUTCDate();
-      }
+      const md = extractCalendarMonthDay(emp.dateOfBirth);
+      const bMonth = md?.month;
+      const bDay = md?.day;
 
       if (!bMonth || !bDay || isNaN(bMonth) || isNaN(bDay)) continue;
 
@@ -1793,7 +1784,7 @@ return {
         celebratedDayThisYear = 28;
       }
 
-      const celebrationDateThisYear = new Date(currentYear, bMonth - 1, celebratedDayThisYear, 0, 0, 0, 0);
+      const celebrationDateThisYear = new Date(Date.UTC(currentYear, bMonth - 1, celebratedDayThisYear, 0, 0, 0, 0));
 
       let targetCelebrationDate;
       let effectiveDay = celebratedDayThisYear;
@@ -1811,7 +1802,7 @@ return {
         if (bMonth === 2 && bDay === 29 && !isLeapYear(nextYear)) {
           celebratedDayNextYear = 28;
         }
-        targetCelebrationDate = new Date(nextYear, bMonth - 1, celebratedDayNextYear, 0, 0, 0, 0);
+        targetCelebrationDate = new Date(Date.UTC(nextYear, bMonth - 1, celebratedDayNextYear, 0, 0, 0, 0));
         effectiveDay = celebratedDayNextYear;
       }
 
