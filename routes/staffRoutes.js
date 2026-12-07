@@ -6,6 +6,7 @@ const taskController = require('../controllers/taskController');
 const chatController = require('../controllers/chatController');
 const dailyUpdateController = require('../controllers/dailyUpdateController');
 const payrollController = require('../controllers/payrollController');
+const attendanceRequestController = require('../controllers/attendanceRequestController');
 const authMiddleware = require('../middleware/authMiddleware');
 const roleMiddleware = require('../middleware/roleMiddleware');
 const { leaveAttachmentUpload } = require('../middleware/documentUploadMiddleware');
@@ -64,6 +65,8 @@ router.post('/attendance/breaks/end', selfServiceAuth, breakEndValidator, staffC
 router.post('/attendance/:attendanceId/breaks/start', selfServiceAuth, breakStartValidator, staffController.startBreak);
 router.post('/attendance/:attendanceId/breaks/end', selfServiceAuth, breakEndValidator, staffController.endBreak);
 router.get('/attendance', selfServiceAuth, staffController.getAttendance);
+router.post('/attendance/requests', selfServiceAuth, attendanceRequestController.createRequest);
+router.get('/attendance/requests', selfServiceAuth, attendanceRequestController.getStaffRequests);
 // Clear attendance history from staff's own view (non-destructive cutoff)
 router.delete('/attendance/history', staffOnly, staffController.clearAttendanceHistory);
 router.post('/attendance/clear-history', staffOnly, staffController.clearAttendanceHistory);

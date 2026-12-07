@@ -6,6 +6,7 @@ const payrollController = require('../controllers/payrollController');
 const taskController = require('../controllers/taskController');
 const chatController = require('../controllers/chatController');
 const dailyUpdateController = require('../controllers/dailyUpdateController');
+const attendanceRequestController = require('../controllers/attendanceRequestController');
 const authMiddleware = require('../middleware/authMiddleware');
 const roleMiddleware = require('../middleware/roleMiddleware');
 const { documentUpload, leaveAttachmentUpload } = require('../middleware/documentUploadMiddleware');
@@ -93,6 +94,11 @@ router.post('/attendance/:attendanceId/breaks/start', breakStartValidator, hrCon
 router.post('/attendance/:attendanceId/breaks/end', breakEndValidator, hrController.endBreak);
 router.get('/attendance/checked-out', hrController.getCheckedOutAttendance);
 router.get('/attendance/checked-out/count', hrController.getCheckedOutAttendance);
+router.get('/attendance/requests', attendanceRequestController.getAdminRequests);
+router.patch('/attendance/requests/:id/approve', mongoIdParamValidator, attendanceRequestController.approveRequest);
+router.put('/attendance/requests/:id/approve', mongoIdParamValidator, attendanceRequestController.approveRequest);
+router.patch('/attendance/requests/:id/reject', mongoIdParamValidator, attendanceRequestController.rejectRequest);
+router.put('/attendance/requests/:id/reject', mongoIdParamValidator, attendanceRequestController.rejectRequest);
 router.post('/attendance/reclassify', hrController.reclassifyHistoricalAttendance);
 router.get('/attendance/:employeeId', hrController.getAttendanceByEmployeeId);
 
