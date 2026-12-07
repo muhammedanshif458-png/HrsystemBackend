@@ -60,6 +60,11 @@ const departmentChatMessageSchema = new mongoose.Schema(
       type: Boolean,
       default: false
     },
+    // Per-user receipts keep department reads independent across staff members.
+    readByUserIds: [{
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User'
+    }],
     deletedForEveryone: {
       type: Boolean,
       default: false

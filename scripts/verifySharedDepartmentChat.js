@@ -306,6 +306,34 @@ async function run() {
     assert(staffReply.body.data.senderId === techStaffEmployeeId, 'Server derives senderId from Employee record');
     msgFromStaffId = staffReply.body.data.id || staffReply.body.data._id;
 
+    const staffUnreadBefore = await request('/api/staff/departments/tech/messages/unread-count', {
+      headers: { Authorization: `Bearer ${techStaffToken}` }
+    });
+    const peerUnreadBefore = await request('/api/staff/departments/tech/messages/unread-count', {
+      headers: { Authorization: `Bearer ${secondTechStaffToken}` }
+    });
+    assert(staffUnreadBefore.status === 200 && staffUnreadBefore.body.data.unreadCount === 1, 'Unread count includes HR messages and excludes staff messages');
+    assert(peerUnreadBefore.status === 200 && peerUnreadBefore.body.data.unreadCount === 1, 'Second staff member has an independent unread count');
+
+    const markedRead = await request('/api/staff/departments/tech/messages/read', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${techStaffToken}` },
+      body: { messageIds: [msgFromHrId, msgFromHrId, msgFromStaffId] }
+    });
+    assert(markedRead.status === 200 && markedRead.body.data.markedRead === 1 && markedRead.body.data.unreadCount === 0, 'Mark-read is idempotent and only marks incoming HR/Admin messages');
+    const staffUnreadAfter = await request('/api/staff/departments/tech/messages/unread-count', {
+      headers: { Authorization: `Bearer ${techStaffToken}` }
+    });
+    const peerUnreadAfter = await request('/api/staff/departments/tech/messages/unread-count', {
+      headers: { Authorization: `Bearer ${secondTechStaffToken}` }
+    });
+    assert(staffUnreadAfter.body.data.unreadCount === 0, 'Staff A unread count decreases after reading');
+    assert(peerUnreadAfter.body.data.unreadCount === 1, 'Staff A reading leaves Staff B unread count unchanged');
+    const crossDeptRead = await request('/api/staff/departments/telecalling/messages/read', {
+      method: 'POST', headers: { Authorization: `Bearer ${techStaffToken}` }, body: { messageIds: [msgFromHrId] }
+    });
+    assert(crossDeptRead.status === 403, 'Staff cannot mark another department messages as read');
+
     // HR Dashboard fetches Tech department messages
     const hrGet = await request('/api/hr/departments/tech/messages', {
       headers: { Authorization: `Bearer ${hrToken}` }

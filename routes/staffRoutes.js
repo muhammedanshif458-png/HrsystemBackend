@@ -114,10 +114,14 @@ router.patch('/chat/messages/:messageId/delete-for-me', staffOnly, chatControlle
 
 // Department-specific routes (accessible to STAFF, HR, and SUPER_ADMIN)
 router.get('/departments/:deptKey/messages', departmentChatAuth, chatController.getDepartmentMessages);
+router.get('/departments/:deptKey/messages/unread-count', staffOnly, chatController.getStaffUnreadMessageCount);
+router.post('/departments/:deptKey/messages/read', staffOnly, chatController.markStaffMessagesRead);
 router.get('/departments/:deptKey/messages/search', departmentChatAuth, chatController.searchDepartmentMessages);
 router.post('/departments/:deptKey/messages/clear', departmentChatAuth, chatController.clearDepartmentChat);
 router.post('/departments/:deptKey/messages', departmentChatAuth, chatController.sendDepartmentMessage);
 router.get('/departments/:departmentKey/messages', departmentChatAuth, chatController.getDepartmentMessages);
+router.get('/departments/:departmentKey/messages/unread-count', staffOnly, chatController.getStaffUnreadMessageCount);
+router.post('/departments/:departmentKey/messages/read', staffOnly, chatController.markStaffMessagesRead);
 router.get('/departments/:departmentKey/messages/search', departmentChatAuth, chatController.searchDepartmentMessages);
 router.post('/departments/:departmentKey/messages/clear', departmentChatAuth, chatController.clearDepartmentChat);
 router.post('/departments/:departmentKey/messages', departmentChatAuth, chatController.sendDepartmentMessage);

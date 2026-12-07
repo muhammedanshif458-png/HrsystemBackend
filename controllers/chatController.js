@@ -106,6 +106,22 @@ class ChatController {
     }
   }
 
+  async getStaffUnreadMessageCount(req, res, next) {
+    try {
+      const deptKey = req.params.deptKey || req.params.departmentKey;
+      const data = await chatService.getStaffUnreadMessageCount(deptKey, req.user);
+      return sendSuccess(res, 'Unread message count retrieved successfully', data);
+    } catch (err) { next(err); }
+  }
+
+  async markStaffMessagesRead(req, res, next) {
+    try {
+      const deptKey = req.params.deptKey || req.params.departmentKey;
+      const data = await chatService.markStaffMessagesRead(deptKey, req.user, req.body.messageIds);
+      return sendSuccess(res, 'Messages marked as read', data);
+    } catch (err) { next(err); }
+  }
+
   /**
    * POST /api/staff/chat/messages
    * Send a message to the authenticated staff member's department conversation

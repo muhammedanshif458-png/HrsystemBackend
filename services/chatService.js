@@ -152,6 +152,40 @@ class ChatService {
     return await this.getDepartmentMessages(staffInfo.departmentKey, user, query);
   }
 
+  async getStaffUnreadMessageCount(deptKey, user) {
+    const normalizedKey = await this.assertDepartmentAccess(deptKey, user);
+    const unreadCount = await DepartmentChatMessage.countDocuments({
+      $or: [{ conversationType: 'DEPARTMENT' }, { conversationType: { $exists: false } }],
+      departmentKey: normalizedKey,
+      senderRole: { $in: ['HR', 'SUPER_ADMIN'] },
+      deletedForEveryone: { $ne: true },
+      deletedByIds: { $ne: user._id.toString() },
+      readByUserIds: { $ne: user._id }
+    });
+    return { unreadCount };
+  }
+
+  async markStaffMessagesRead(deptKey, user, messageIds) {
+    const normalizedKey = await this.assertDepartmentAccess(deptKey, user);
+    if (!Array.isArray(messageIds) || messageIds.length === 0 || messageIds.length > 500) {
+      throw new AppError('messageIds must be a non-empty array containing at most 500 IDs', 400);
+    }
+    if (messageIds.some((id) => !mongoose.isValidObjectId(id))) {
+      throw new AppError('messageIds contains an invalid message ID', 400);
+    }
+    const ids = [...new Set(messageIds.map((id) => String(id)))];
+    const result = await DepartmentChatMessage.updateMany({
+      _id: { $in: ids },
+      $or: [{ conversationType: 'DEPARTMENT' }, { conversationType: { $exists: false } }],
+      departmentKey: normalizedKey,
+      senderRole: { $in: ['HR', 'SUPER_ADMIN'] },
+      deletedForEveryone: { $ne: true },
+      readByUserIds: { $ne: user._id }
+    }, { $addToSet: { readByUserIds: user._id } });
+    const { unreadCount } = await this.getStaffUnreadMessageCount(normalizedKey, user);
+    return { markedRead: result.modifiedCount || 0, unreadCount };
+  }
+
   async clearDepartmentChat(deptKey, user) {
     const normalizedKey = await this.assertDepartmentAccess(deptKey, user);
     const clearedAt = new Date();
