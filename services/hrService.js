@@ -1677,8 +1677,16 @@ return {
    */
   async getAttendanceReports({ startDate, endDate, department }) {
     const matchFilter = reportDateFilter(startDate, endDate, 'date');
+    const activeEmployees = await Employee.find({
+      isDeleted: { $ne: true },
+      status: { $in: ['ACTIVE', 'ON_LEAVE', 'PROBATION'] }
+    }).select('_id').lean();
+    const activeIds = new Set(activeEmployees.map(e => String(e._id)));
     const matchingEmployeeIds = await departmentEmployeeIds(department);
-    if (matchingEmployeeIds) matchFilter.employee = { $in: matchingEmployeeIds };
+    const scopedIds = matchingEmployeeIds
+      ? matchingEmployeeIds.filter(id => activeIds.has(String(id)))
+      : activeEmployees.map(e => e._id);
+    matchFilter.employee = { $in: scopedIds };
 
     const summaryPipeline = [
       { $match: matchFilter },
@@ -1768,11 +1776,16 @@ return {
     }
     if (status && String(status).trim().toLowerCase() !== 'all') matchFilter.status = String(status).trim().toUpperCase();
     if (leaveType && String(leaveType).trim().toLowerCase() !== 'all') matchFilter.leaveType = normalizeLeaveType(leaveType);
-    if (department && department.trim()) {
-      const exactDepartment = new RegExp(`^${department.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
-      const employees = await Employee.find({ department: exactDepartment }).select('_id').lean();
-      matchFilter.employee = { $in: employees.map((employee) => employee._id) };
-    }
+    const activeEmployees = await Employee.find({
+      isDeleted: { $ne: true },
+      status: { $in: ['ACTIVE', 'ON_LEAVE', 'PROBATION'] }
+    }).select('_id').lean();
+    const activeIds = new Set(activeEmployees.map((employee) => String(employee._id)));
+    const matchingEmployeeIds = await departmentEmployeeIds(department);
+    const scopedIds = matchingEmployeeIds
+      ? matchingEmployeeIds.filter((id) => activeIds.has(String(id)))
+      : activeEmployees.map((employee) => employee._id);
+    matchFilter.employee = { $in: scopedIds };
 
     const [statusCounts, typeCounts] = await Promise.all([
       Leave.aggregate([
