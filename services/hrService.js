@@ -1073,6 +1073,27 @@ return {
     }
   }
 
+  if (!employeeId) {
+    const activeEmployees = await Employee.find({
+      isDeleted: { $ne: true },
+      status: { $in: ['ACTIVE', 'ON_LEAVE', 'PROBATION'] }
+    }).select('_id').lean();
+    const activeIds = activeEmployees.map(e => String(e._id));
+    if (!activeIds.length) {
+      return { attendance: [], pagination: { page, limit, total: 0, totalPages: 0 } };
+    }
+    if (filter.employee) {
+      const currentIds = filter.employee.$in ? filter.employee.$in.map(String) : [String(filter.employee)];
+      const intersection = currentIds.filter(id => activeIds.includes(id));
+      if (!intersection.length) {
+        return { attendance: [], pagination: { page, limit, total: 0, totalPages: 0 } };
+      }
+      filter.employee = { $in: intersection };
+    } else {
+      filter.employee = { $in: activeEmployees.map(e => e._id) };
+    }
+  }
+
   if (workMode && workMode.toLowerCase() !== 'all') {
     const trimmed = workMode.trim();
     let modeRegex;
