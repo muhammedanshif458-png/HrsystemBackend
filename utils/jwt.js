@@ -109,23 +109,31 @@ const hashToken = (token) => {
  * never drift apart.
  * @returns {null | { status: number, message: string }} null when the token is acceptable
  */
-const getTokenRejection = (decoded, user, { allowPasswordChangeOnly = false } = {}) => {
+const getTokenRejection = (decoded, user, { allowPasswordChangeOnly = false, employee = undefined } = {}) => {
   if (!user) {
-    return { status: 401, message: 'User belonging to this token no longer exists.' };
+    return { status: 401, code: 'ACCOUNT_DEACTIVATED', message: 'User belonging to this token no longer exists.' };
   }
   if (!user.isActive) {
-    return { status: 403, message: 'Your account has been deactivated. Please contact HR.' };
+    return { status: 403, code: 'ACCOUNT_DEACTIVATED', message: 'Your account has been deactivated. Please contact HR.' };
   }
-  // Tokens issued before the last password change/reset are revoked.
+  if (
+    user.role === 'STAFF' &&
+    employee !== undefined &&
+    employee !== null &&
+    (employee.isDeleted || ['INACTIVE', 'TERMINATED', 'RESIGNED'].includes(employee.status))
+  ) {
+    return { status: 403, code: 'ACCOUNT_DEACTIVATED', message: 'Your account has been deactivated. Please contact HR.' };
+  }
+  // Tokens issued before the last password change/reset or session revocation are rejected.
   if ((decoded.tv || 0) !== (user.tokenVersion || 0)) {
-    return { status: 401, message: 'Session expired because the password was changed. Please login again.' };
+    return { status: 401, code: 'SESSION_REVOKED', message: 'Session expired because the password was changed. Please login again.' };
   }
   if (!allowPasswordChangeOnly) {
     if (decoded.scope === 'password_change_only') {
-      return { status: 403, message: 'Temporary session: you must change your password before accessing system resources.' };
+      return { status: 403, code: 'PASSWORD_CHANGE_REQUIRED', message: 'Temporary session: you must change your password before accessing system resources.' };
     }
     if (user.mustChangePassword) {
-      return { status: 403, message: 'Password change required. Please change your password to continue.' };
+      return { status: 403, code: 'PASSWORD_CHANGE_REQUIRED', message: 'Password change required. Please change your password to continue.' };
     }
   }
   return null;

@@ -31,25 +31,43 @@ const authMiddleware = async (req, res, next) => {
     }
 
     const user = await User.findById(decoded.id);
-
-    const rejection = getTokenRejection(decoded, user);
-    if (rejection) {
-      return sendError(res, rejection.message, null, rejection.status);
+    if (!user) {
+      const rejection = getTokenRejection(decoded, null);
+      return sendError(res, rejection.message, null, rejection.status, rejection.code);
     }
 
-    // Attach user to request
-    req.user = user;
-
-    // If STAFF, attach employee record to request for convenience and security
+    // If STAFF, load linked employee record so status & deletion checks run before tv/scope checks
+    let employee = null;
     if (user.role === 'STAFF') {
-      let employee = await Employee.findOne({ user: user._id });
+      employee = await Employee.findOne({ user: user._id });
       if (!employee && user.email) {
         employee = await Employee.findOne({ email: user.email.toLowerCase().trim() });
-        if (employee) {
+        if (employee && !employee.user) {
           employee.user = user._id;
           await employee.save();
         }
       }
+    }
+
+    const rejection = getTokenRejection(decoded, user, { employee: user.role === 'STAFF' ? employee : undefined });
+    if (rejection) {
+      if (
+        user.role === 'STAFF' &&
+        rejection.code === 'ACCOUNT_DEACTIVATED' &&
+        user.isActive
+      ) {
+        await User.findByIdAndUpdate(user._id, {
+          isActive: false,
+          refreshToken: null,
+          $inc: { tokenVersion: 1 }
+        });
+      }
+      return sendError(res, rejection.message, null, rejection.status, rejection.code);
+    }
+
+    // Attach user (and active employee for STAFF) to request
+    req.user = user;
+    if (user.role === 'STAFF') {
       req.employee = employee;
     }
 

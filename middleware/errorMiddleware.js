@@ -6,11 +6,12 @@ const { sendError, sendValidationError } = require('../utils/response');
  * Custom Application Error class with status code
  */
 class AppError extends Error {
-  constructor(message, statusCode = 500, errors = null) {
+  constructor(message, statusCode = 500, errors = null, code = null) {
     super(message);
     this.statusCode = statusCode;
     this.isOperational = true;
     this.errors = errors;
+    this.code = code;
     Error.captureStackTrace(this, this.constructor);
   }
 }
@@ -107,7 +108,7 @@ const errorMiddleware = (err, req, res, next) => {
     return sendError(res, 'Internal server error occurred.', null, 500);
   }
 
-  return sendError(res, message, null, statusCode);
+  return sendError(res, message, null, statusCode, err.code || null);
 };
 
 module.exports = {

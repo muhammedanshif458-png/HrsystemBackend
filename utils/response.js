@@ -23,12 +23,16 @@ const sendSuccess = (res, message = 'Success', data = null, statusCode = 200, pa
   return res.status(statusCode).json(response);
 };
 
-const sendError = (res, message = 'Something went wrong', error = null, statusCode = 500) => {
+const sendError = (res, message = 'Something went wrong', error = null, statusCode = 500, code = null) => {
   const response = {
     success: false,
     message,
     error: error !== null ? error : null
   };
+
+  if (code) {
+    response.code = code;
+  }
 
   return res.status(statusCode).json(response);
 };

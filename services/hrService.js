@@ -332,6 +332,8 @@ const enrichedEmployees = employees.map(emp => {
     phoneNumber: emp.phone || '',
     role: emp.designation || (emp.user?.role === 'HR' ? 'HR' : 'Staff'),
     employmentStatus: emp.status,
+    isDeleted: Boolean(emp.isDeleted),
+    deletedAt: emp.deletedAt || null,
     isResigned: emp.status === 'RESIGNED',
     isDeactivated: emp.status === 'INACTIVE',
     resignationDate: emp.resignationDate || null,
@@ -674,6 +676,7 @@ return {
     user.isActive = (updateData.status === 'ACTIVE' || updateData.status === 'ON_LEAVE');
     if (!user.isActive) {
       user.refreshToken = null;
+      user.tokenVersion = (user.tokenVersion || 0) + 1;
     }
   }
   if (passwordToUpdate) {
@@ -681,6 +684,17 @@ return {
     user.refreshToken = null; // Invalidate current session tokens
   }
   await user.save();
+
+  if (updateData.status && !user.isActive) {
+    try {
+      require('./socketService').invalidateStaffSession({
+        staffId: employee._id,
+        employeeId: employee.employeeId,
+        action: String(updateData.status).toLowerCase(),
+        reason: 'Your account has been deactivated. Please contact HR.'
+      });
+    } catch (_) {}
+  }
 
   // Update Employee document fields
   if (normalizedEmail) {
@@ -751,6 +765,14 @@ return {
         const userId = employee.user._id || employee.user;
         await User.findByIdAndDelete(userId);
       }
+      try {
+        require('./socketService').invalidateStaffSession({
+          staffId: employee._id,
+          employeeId: employee.employeeId,
+          action: 'deleted',
+          reason: 'Your account has been deleted. Please contact HR.'
+        });
+      } catch (_) {}
       return {
         message: 'Employee permanently deleted successfully',
         employeeId: employee.employeeId,
@@ -762,15 +784,28 @@ return {
     // Standard safe deletion: soft-delete employee and deactivate user
     employee.isDeleted = true;
     employee.deletedAt = new Date();
-    if (employee.status === 'ACTIVE') {
+    if (employee.status === 'ACTIVE' || employee.status === 'ON_LEAVE') {
       employee.status = 'INACTIVE';
     }
     await employee.save();
 
     if (employee.user) {
       const userId = employee.user._id || employee.user;
-      await User.findByIdAndUpdate(userId, { isActive: false, refreshToken: null });
+      await User.findByIdAndUpdate(userId, {
+        isActive: false,
+        refreshToken: null,
+        $inc: { tokenVersion: 1 }
+      });
     }
+
+    try {
+      require('./socketService').invalidateStaffSession({
+        staffId: employee._id,
+        employeeId: employee.employeeId,
+        action: 'deleted',
+        reason: 'Your account has been deactivated. Please contact HR.'
+      });
+    } catch (_) {}
 
     return {
       message: 'Employee deleted successfully. Historical records preserved.',
@@ -816,8 +851,21 @@ return {
 
     if (employee.user) {
       const userId = employee.user._id || employee.user;
-      await User.findByIdAndUpdate(userId, { isActive: false, refreshToken: null });
+      await User.findByIdAndUpdate(userId, {
+        isActive: false,
+        refreshToken: null,
+        $inc: { tokenVersion: 1 }
+      });
     }
+
+    try {
+      require('./socketService').invalidateStaffSession({
+        staffId: employee._id,
+        employeeId: employee.employeeId,
+        action: 'deactivated',
+        reason: 'Your account has been deactivated. Please contact HR.'
+      });
+    } catch (_) {}
 
     return await Employee.findById(employee._id).populate('user', 'role isActive lastLogin');
   }
@@ -914,8 +962,21 @@ return {
 
     if (employee.user) {
       const userId = employee.user._id || employee.user;
-      await User.findByIdAndUpdate(userId, { isActive: false, refreshToken: null });
+      await User.findByIdAndUpdate(userId, {
+        isActive: false,
+        refreshToken: null,
+        $inc: { tokenVersion: 1 }
+      });
     }
+
+    try {
+      require('./socketService').invalidateStaffSession({
+        staffId: employee._id,
+        employeeId: employee.employeeId,
+        action: 'resigned',
+        reason: 'Your account has been deactivated. Please contact HR.'
+      });
+    } catch (_) {}
 
     return await Employee.findById(employee._id).populate('user', 'role isActive lastLogin');
   }

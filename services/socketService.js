@@ -53,11 +53,14 @@ class SocketService {
         socket.user = user;
 
         if (user.role === 'STAFF') {
-          const employee = await Employee.findOne({ user: user._id, isDeleted: { $ne: true } });
-          if (!employee || employee.status !== 'ACTIVE') {
-            return next(new Error('Authentication error: Staff profile inactive or not found'));
+          const employee = await Employee.findOne({ user: user._id, isDeleted: { $ne: true } })
+            || (user.email ? await Employee.findOne({ email: user.email.toLowerCase().trim(), isDeleted: { $ne: true } }) : null);
+          if (!employee || !['ACTIVE', 'ON_LEAVE'].includes(employee.status)) {
+            return next(new Error('Authentication error: Staff profile inactive or not found (ACCOUNT_DEACTIVATED)'));
           }
           socket.employee = employee;
+          socket.staffId = employee._id.toString();
+          socket.employeeId = employee.employeeId ? String(employee.employeeId).toUpperCase() : null;
           socket.departmentKey = getChatService().normalizeDeptKey(employee.department);
         }
 
@@ -101,6 +104,15 @@ class SocketService {
       socket.join(userRoom);
       socket.emit('joined_room', { room: userRoom, autoJoined: true });
 
+      if (socket.staffId) {
+        const staffRoom = `staff:${socket.staffId}`;
+        socket.join(staffRoom);
+        socket.emit('joined_room', { staffId: socket.staffId, room: staffRoom, autoJoined: true });
+      }
+      if (socket.employeeId) {
+        socket.join(`staff_code:${socket.employeeId}`);
+      }
+
       // Explicit join_hr_notifications request
       socket.on('join_hr_notifications', (_data, callback) => {
         try {
@@ -121,6 +133,9 @@ class SocketService {
       // Explicit join_department request (HR switching departments or staff joining)
       socket.on('join_department', ({ departmentKey }, callback) => {
         try {
+          if (socket.isInvalidated) {
+            throw new Error('Account deactivated. Session has been invalidated.');
+          }
           const canonicalKey = chatService.normalizeDeptKey(departmentKey);
           if (!canonicalKey) {
             throw new Error('Valid department key is required');
@@ -148,6 +163,9 @@ class SocketService {
       // Send message via Socket.IO
       socket.on('send_message', async (data, callback) => {
         try {
+          if (socket.isInvalidated) {
+            throw new Error('Account deactivated. Session has been invalidated.');
+          }
           if (String(data?.conversationType || '').toUpperCase() === 'COMPANY' || data?.conversationId === 'company') {
             const savedMsg = await chatService.sendCompanyMessage(data?.text || data?.message, user, { clientMessageId: data?.clientMessageId || data?.tempId });
             if (typeof callback === 'function') callback({ success: true, data: savedMsg });
@@ -280,6 +298,64 @@ class SocketService {
   emitCompanyMessageDeleted(_key, data) {
     if (!io) return;
     io.to('company').emit('message_deleted', data);
+  }
+
+  /**
+   * Immediately notify and disconnect all active Socket.IO sessions belonging to a deleted/deactivated staff member.
+   * Targets sockets strictly by staffId (Mongo ObjectId), never by email or display name.
+   */
+  invalidateStaffSession({
+    staffId,
+    employeeId = null,
+    action = 'deleted',
+    reason = 'Your account has been deactivated. Please contact HR.'
+  } = {}) {
+    if (!io || !staffId) return { invalidatedSockets: 0 };
+
+    const targetStaffId = String(staffId).trim();
+    const targetEmpCode = employeeId ? String(employeeId).trim().toUpperCase() : null;
+    if (!targetStaffId) return { invalidatedSockets: 0 };
+
+    const payload = {
+      code: 'ACCOUNT_DEACTIVATED',
+      event: 'account_deactivated',
+      staffId: targetStaffId,
+      employeeId: targetEmpCode || targetStaffId,
+      action,
+      message: reason,
+      timestamp: new Date().toISOString()
+    };
+
+    const matchedSockets = [];
+    for (const socket of io.sockets.sockets.values()) {
+      const socketStaffId = socket.staffId || socket.employee?._id?.toString() || null;
+      if (socketStaffId && socketStaffId === targetStaffId) {
+        matchedSockets.push(socket);
+      }
+    }
+
+    for (const socket of matchedSockets) {
+      socket.isInvalidated = true;
+      socket.emit('account_deactivated', payload);
+    }
+
+    if (matchedSockets.length > 0) {
+      // Allow the deactivation payload frame to flush over the wire before closing transport.
+      const timer = setTimeout(() => {
+        for (const socket of matchedSockets) {
+          try {
+            if (socket.connected) {
+              socket.disconnect(true);
+            }
+          } catch (_) {
+            // Ignore disconnect errors if client already closed
+          }
+        }
+      }, 50);
+      if (typeof timer.unref === 'function') timer.unref();
+    }
+
+    return { invalidatedSockets: matchedSockets.length };
   }
 
   /**

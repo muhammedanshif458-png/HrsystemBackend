@@ -38,7 +38,7 @@ class AuthService {
       if (!env.isProduction) {
         logger.warn(`[Auth-Dev] Login 403: User account "${normalizedEmail}" is deactivated (isActive = false).`);
       }
-      throw new AppError('Your account has been deactivated. Please contact HR.', 403);
+      throw new AppError('Your account has been deactivated. Please contact HR.', 403, null, 'ACCOUNT_DEACTIVATED');
     }
 
     // Defensive check: Verify linked Employee profile status if exists
@@ -50,12 +50,13 @@ class AuthService {
         if (user.isActive) {
           user.isActive = false;
           user.refreshToken = null;
+          user.tokenVersion = (user.tokenVersion || 0) + 1;
           await user.save();
         }
         if (!env.isProduction) {
           logger.warn(`[Auth-Dev] Login 403: Linked employee profile for "${normalizedEmail}" is inactive, terminated, or deleted.`);
         }
-        throw new AppError('Your account has been deactivated. Please contact HR.', 403);
+        throw new AppError('Your account has been deactivated. Please contact HR.', 403, null, 'ACCOUNT_DEACTIVATED');
       }
     }
 
@@ -222,7 +223,20 @@ class AuthService {
     }
 
     if (!user.isActive) {
-      throw new AppError('User account is inactive', 403);
+      throw new AppError('Your account has been deactivated. Please contact HR.', 403, null, 'ACCOUNT_DEACTIVATED');
+    }
+
+    if (user.role === 'STAFF') {
+      const emp = await Employee.findOne({ user: user._id })
+        || (user.email ? await Employee.findOne({ email: user.email.toLowerCase().trim() }) : null);
+      if (emp && (emp.isDeleted || ['INACTIVE', 'TERMINATED', 'RESIGNED'].includes(emp.status))) {
+        await User.findByIdAndUpdate(user._id, {
+          isActive: false,
+          refreshToken: null,
+          $inc: { tokenVersion: 1 }
+        });
+        throw new AppError('Your account has been deactivated. Please contact HR.', 403, null, 'ACCOUNT_DEACTIVATED');
+      }
     }
 
     if (user.mustChangePassword) {
@@ -290,6 +304,18 @@ class AuthService {
       throw new AppError('Password reset token is invalid or has expired', 400);
     }
 
+    if (!user.isActive) {
+      throw new AppError('Your account has been deactivated. Please contact HR.', 403, null, 'ACCOUNT_DEACTIVATED');
+    }
+
+    if (user.role === 'STAFF') {
+      const emp = await Employee.findOne({ user: user._id })
+        || (user.email ? await Employee.findOne({ email: user.email.toLowerCase().trim() }) : null);
+      if (emp && (emp.isDeleted || ['INACTIVE', 'TERMINATED', 'RESIGNED'].includes(emp.status))) {
+        throw new AppError('Your account has been deactivated. Please contact HR.', 403, null, 'ACCOUNT_DEACTIVATED');
+      }
+    }
+
     user.password = newPassword;
     user.resetPasswordToken = null;
     user.resetPasswordExpires = null;
@@ -315,7 +341,15 @@ class AuthService {
     }
 
     if (!user.isActive) {
-      throw new AppError('Your account has been deactivated. Please contact HR.', 403);
+      throw new AppError('Your account has been deactivated. Please contact HR.', 403, null, 'ACCOUNT_DEACTIVATED');
+    }
+
+    if (user.role === 'STAFF') {
+      const emp = await Employee.findOne({ user: user._id })
+        || (user.email ? await Employee.findOne({ email: user.email.toLowerCase().trim() }) : null);
+      if (emp && (emp.isDeleted || ['INACTIVE', 'TERMINATED', 'RESIGNED'].includes(emp.status))) {
+        throw new AppError('Your account has been deactivated. Please contact HR.', 403, null, 'ACCOUNT_DEACTIVATED');
+      }
     }
 
     // A normal session must prove knowledge of the current password, so a stolen

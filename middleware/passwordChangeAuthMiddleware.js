@@ -1,4 +1,5 @@
 const User = require('../models/User');
+const Employee = require('../models/Employee');
 const { verifyAccessToken, getTokenRejection } = require('../utils/jwt');
 const { sendError } = require('../utils/response');
 
@@ -31,10 +32,20 @@ const passwordChangeAuthMiddleware = async (req, res, next) => {
     }
 
     const user = await User.findById(decoded.id);
+    if (!user) {
+      const rejection = getTokenRejection(decoded, null, { allowPasswordChangeOnly: true });
+      return sendError(res, rejection.message, null, rejection.status, rejection.code);
+    }
 
-    const rejection = getTokenRejection(decoded, user, { allowPasswordChangeOnly: true });
+    let employee = undefined;
+    if (user.role === 'STAFF') {
+      employee = await Employee.findOne({ user: user._id })
+        || (user.email ? await Employee.findOne({ email: user.email.toLowerCase().trim() }) : null);
+    }
+
+    const rejection = getTokenRejection(decoded, user, { allowPasswordChangeOnly: true, employee });
     if (rejection) {
-      return sendError(res, rejection.message, null, rejection.status);
+      return sendError(res, rejection.message, null, rejection.status, rejection.code);
     }
 
     // Attach user and decoded token info to request
